@@ -450,16 +450,28 @@ export default function App() {
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: "easeOut" }}
-          className="w-full max-w-[360px] mx-4"
+          className="w-full max-w-[390px] mx-4"
         >
-          <div className="bg-white px-8 pt-8 pb-8 border border-slate-300 rounded-md flex flex-col items-center shadow-sm">
+          <div className="bg-white px-7 pt-8 pb-8 border border-slate-300 rounded-md flex flex-col items-center shadow-sm">
             
             <div className="text-center mb-6 w-full flex flex-col items-center justify-center py-1">
-              <div className="text-3xl tracking-tight text-[#1b365d] leading-tight">
+              <div className="text-[28px] tracking-tight text-[#1b365d] leading-tight whitespace-nowrap">
                 <span className="font-extrabold">
                   PAH Calc<sup className="text-[0.42em] font-bold ml-0.5 -top-[0.85em]">®</sup>
                 </span>{' '}
-                <span className="font-normal text-slate-600 text-2xl">by Dr.Son</span>
+                <a
+                  href="https://zcore.io.vn"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-baseline gap-1 font-normal text-slate-600 hover:opacity-80 transition-opacity"
+                  title="zCore.io.vn"
+                >
+                  <span>{lang === 'en' ? 'by' : 'từ'}</span>
+                  <span className="inline-flex items-baseline tracking-[-0.03em]">
+                    <span className="italic font-extrabold text-[#0071e3] mr-[0.03em]">z</span>
+                    <span className="not-italic font-bold text-[#1d1d1f]">Core</span>
+                  </span>
+                </a>
               </div>
               <div className="text-base font-semibold text-slate-700 mt-1.5">
                 Tính chiều cao trưởng thành
@@ -1079,22 +1091,47 @@ function MainApp() {
   
   const chartData: any[] = [];
   if (useTw1 && pahResult) {
-    chartData.push({ method: t.resultTW1, pah: Number(pahResult.pah), error: Number(pahResult.error), style: { lineDash: '', markerType: 'circle' as const } });
+    chartData.push({
+      method: t.resultTW1,
+      pah: Number(pahResult.pah),
+      error: Number(pahResult.error),
+      isPreferred: !noBoneAge && effectivePreferredMethod === 'tw1',
+      style: { lineDash: '', markerType: 'circle' as const }
+    });
   }
   if (useBp && bpResult) {
-    chartData.push({ method: t.resultBP, pah: Number(bpResult.pah), error: Number(bpResult.error), style: { lineDash: '4,4', markerType: 'square' as const } });
+    chartData.push({
+      method: t.resultBP,
+      pah: Number(bpResult.pah),
+      error: Number(bpResult.error),
+      isPreferred: !noBoneAge && effectivePreferredMethod === 'bp',
+      style: { lineDash: '4,4', markerType: 'square' as const }
+    });
   }
   if (useRwt && rwtResult) {
-    chartData.push({ method: t.resultRWT, pah: Number(rwtResult.pah), error: Number(rwtResult.error), style: { lineDash: '2,2', markerType: 'triangle' as const } });
+    chartData.push({
+      method: t.resultRWT,
+      pah: Number(rwtResult.pah),
+      error: Number(rwtResult.error),
+      isPreferred: !noBoneAge && effectivePreferredMethod === 'rwt',
+      style: { lineDash: '2,2', markerType: 'triangle' as const }
+    });
   }
   if (boneXpertPah && boneXpertError) {
-    chartData.push({ method: "BoneXpert (AsiChi)", pah: Number(boneXpertPah.replace(',', '.')), error: Number(boneXpertError.replace(',', '.')), style: { lineDash: '8,4,2,4', markerType: 'star' as const } });
+    chartData.push({
+      method: "BoneXpert (AsiChi)",
+      pah: Number(boneXpertPah.replace(',', '.')),
+      error: Number(boneXpertError.replace(',', '.')),
+      isPreferred: false,
+      style: { lineDash: '8,4,2,4', markerType: 'star' as const }
+    });
   }
   if (bxV2Enabled && bxV2Result) {
     chartData.push({
-      method: bxV2Pop === 'vietnam' ? "AHP Thodberg-Martin (VN)" : bxV2Pop === 'caucasian' ? "AHP Thodberg-Martin (EU)" : "AHP Thodberg-Martin (Custom)",
+      method: bxV2Pop === 'vietnam' ? "Thodberg et al (VN)" : bxV2Pop === 'caucasian' ? "Thodberg et al (EU)" : "Thodberg et al (Custom)",
       pah: Number(bxV2Result.predictions.final_predicted_height_cm),
       error: Number(bxV2Result.predictions.rmse_cm),
+      isPreferred: !noBoneAge && effectivePreferredMethod === 'tm2012',
       style: { lineDash: '6,3', markerType: 'star' as const }
     });
   }
@@ -1354,11 +1391,23 @@ function MainApp() {
           {/* Header */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4 border-b border-slate-200 pb-4">
             <div className="md:col-span-7 text-center md:text-left flex flex-col justify-center">
-              <h1 className={`tracking-tight ${primaryColor} leading-tight`}>
-                <span className="text-3xl md:text-4xl font-extrabold">
+              <h1 className={`tracking-tight ${primaryColor} leading-tight text-3xl md:text-4xl`}>
+                <span className="font-extrabold">
                   PAH Calc<sup className="text-[0.42em] font-bold ml-0.5 -top-[0.85em]">®</sup>
                 </span>{' '}
-                <span className="text-2xl md:text-3xl font-normal opacity-85">by Dr.Son</span>
+                <a
+                  href="https://zcore.io.vn"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-baseline gap-1.5 font-normal text-slate-600 hover:opacity-80 transition-opacity"
+                  title="zCore.io.vn"
+                >
+                  <span>{lang === 'en' ? 'by' : 'từ'}</span>
+                  <span className="inline-flex items-baseline tracking-[-0.03em]">
+                    <span className="italic font-extrabold text-[#0071e3] mr-[0.03em]">z</span>
+                    <span className="not-italic font-bold text-[#1d1d1f]">Core</span>
+                  </span>
+                </a>
               </h1>
               <p className={`text-lg md:text-xl mt-1 ${primaryColor}`}>
                 <span className="font-bold">Tính chiều cao</span>{' '}
@@ -1529,8 +1578,8 @@ function MainApp() {
               )}
 
               {!noBoneAge && (
-                <div className={`bg-white/80 p-3 rounded-md border ${theme.cardBorder} text-sm flex justify-between items-center gap-2 shadow-2xs`}>
-                  <label htmlFor="preferred-method-select" className={`${theme.labelDark} shrink-0`}>
+                <div className={`bg-white/80 p-3 rounded-md border ${theme.cardBorder} text-sm flex items-center justify-between gap-2 shadow-2xs overflow-hidden`}>
+                  <label htmlFor="preferred-method-select" className={`${theme.labelDark} shrink-0 whitespace-nowrap`}>
                     {lang === 'vi' ? 'Thuật toán Ưu tiên:' : 'Preferred Algorithm:'}
                   </label>
                   <select
@@ -1549,7 +1598,7 @@ function MainApp() {
                         setSelectedMethods((prev) => ({ ...prev, rwt: true }));
                       }
                     }}
-                    className={`px-2.5 py-1.5 rounded border bg-white font-bold text-sm text-[#1b365d] outline-none transition-all shadow-2xs cursor-pointer ${theme.inputBorder}`}
+                    className={`min-w-0 flex-1 max-w-[195px] px-2 py-1.5 rounded border bg-white font-bold text-[13px] text-[#1b365d] outline-none transition-all shadow-2xs cursor-pointer truncate ${theme.inputBorder}`}
                   >
                     <option value="tm2012">Thodberg-Martin</option>
                     <option value="bp">Bayley-Pinneau</option>
@@ -2376,104 +2425,200 @@ function MainApp() {
                     </div>
                   </div>
 
-            {/* Chart Section */}
-            <div className="mt-10 pt-8 border-t border-slate-200 relative">
-              <div id="hexapah-chart" className="relative w-full max-w-2xl mx-auto h-72 border-l-2 border-b-2 border-slate-400 flex items-end justify-evenly pb-0 px-6 md:px-10 mb-12 bg-slate-50/70 rounded-tr pt-4">
-              {/* Y-axis labels */}
-              <div className="absolute left-1 bottom-0 text-[10px] text-slate-400 font-mono">{chartMin}</div>
-              <div className="absolute left-1 top-0 text-[10px] text-slate-400 font-mono">{chartMax}</div>
-              <div className="absolute left-1 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-mono">{Math.round((chartMin + chartMax) / 2)}</div>
-              <div className="absolute -left-6 -bottom-4 text-[10px] text-slate-400 font-mono">cm</div>
-              
-              {/* Grid lines */}
-              <div className="absolute left-0 right-0 top-0 border-t border-dashed border-slate-300"></div>
-              <div className="absolute left-0 right-0 top-1/2 border-t border-dashed border-slate-300"></div>
+            {/* Chart Section: Unified Forest Plot (App & Report) */}
+            <div className="mt-10 pt-6 border-t border-slate-200 relative">
+              {(() => {
+                const fpRows = [
+                  ...(mph
+                    ? [
+                        {
+                          key: 'mph',
+                          label: 'MPH',
+                          fullName:
+                            lang === 'vi'
+                              ? 'MPH: Dải tiềm năng di truyền'
+                              : 'MPH: Mid-Parental Height Target Range',
+                          pah: Number(mph),
+                          error: 8.5,
+                          isPreferred: false,
+                          dashed: true,
+                          markerType: 'diamond',
+                        },
+                      ]
+                    : []),
+                  ...chartData.map((d, idx) => ({
+                    key: `fp-${idx}`,
+                    label: d.method,
+                    fullName: d.fullName || d.method,
+                    pah: Number(d.pah),
+                    error: Number(d.error),
+                    isPreferred: Boolean(d.isPreferred),
+                    dashed: Boolean(d.style?.lineDash),
+                    markerType: d.style?.markerType || 'circle',
+                  })),
+                ];
 
-              {/* PAH TW1 Bar */}
-              {useTw1 && !noDataError && (
-                <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                  <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-slate-800 bg-white/95 px-1.5 py-0.5 rounded-xs border border-slate-200 shadow-2xs whitespace-nowrap z-20">
-                    {pahResult ? `${pahResult.pah} cm` : '--'}
+                if (fpRows.length === 0) return null;
+
+                const allLows = fpRows.map((r) => r.pah - r.error);
+                const allHighs = fpRows.map((r) => r.pah + r.error);
+                const xMin = Math.floor(Math.min(...allLows) - 2.5);
+                const xMax = Math.ceil(Math.max(...allHighs) + 2.5);
+                const toPct = (v: number) =>
+                  Math.max(0, Math.min(100, ((v - xMin) / Math.max(1, xMax - xMin)) * 100));
+
+                const step = xMax - xMin > 36 ? 10 : 5;
+                const firstTick = Math.ceil(xMin / step) * step;
+                const ticks: number[] = [];
+                for (let tVal = firstTick; tVal <= xMax; tVal += step) {
+                  ticks.push(tVal);
+                }
+
+                return (
+                  <div className="w-full max-w-4xl mx-auto bg-white border border-slate-300 rounded-xl p-5 md:p-7 shadow-xs mb-8">
+                    <div className="text-center font-extrabold text-base md:text-lg text-slate-900 uppercase tracking-wide mb-5">
+                      {lang === 'vi'
+                        ? 'BIỂU ĐỒ CHIỀU CAO DỰ KIẾN'
+                        : 'PREDICTED ADULT HEIGHT CHART'}
+                    </div>
+
+                    <div className="space-y-2">
+                      {fpRows.map((row) => {
+                        const leftPct = toPct(row.pah - row.error);
+                        const rightPct = toPct(row.pah + row.error);
+                        const centerPct = toPct(row.pah);
+                        const widthPct = Math.max(1, rightPct - leftPct);
+
+                        return (
+                          <div
+                            key={row.key}
+                            className="grid grid-cols-12 items-center gap-3 py-2 border-b border-slate-100 last:border-b-0"
+                          >
+                            <div
+                              className={`col-span-3 text-right pr-3 text-xs md:text-sm font-bold ${
+                                row.isPreferred ? 'text-[#8B0000]' : 'text-slate-900'
+                              }`}
+                            >
+                              {row.label}
+                              {row.isPreferred && <span className="text-base font-black ml-0.5">*</span>}
+                            </div>
+
+                            <div className="col-span-6 relative h-9 flex items-center">
+                              {ticks.map((tk) => (
+                                <div
+                                  key={tk}
+                                  className="absolute top-0 bottom-0 border-l border-dashed border-slate-200 pointer-events-none"
+                                  style={{ left: `${toPct(tk)}%` }}
+                                />
+                              ))}
+
+                              {/* Horizontal Error Line */}
+                              <div
+                                className={`absolute h-0 border-t-[2.5px] ${
+                                  row.dashed ? 'border-dashed' : 'border-solid'
+                                } ${row.isPreferred ? 'border-[#8B0000]' : 'border-slate-900'}`}
+                                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                              />
+
+                              {/* Left Whisker */}
+                              <div
+                                className={`absolute h-4 border-l-[2.5px] ${
+                                  row.isPreferred ? 'border-[#8B0000]' : 'border-slate-900'
+                                }`}
+                                style={{ left: `${leftPct}%` }}
+                              />
+
+                              {/* Right Whisker */}
+                              <div
+                                className={`absolute h-4 border-l-[2.5px] ${
+                                  row.isPreferred ? 'border-[#8B0000]' : 'border-slate-900'
+                                }`}
+                                style={{ left: `${rightPct}%` }}
+                              />
+
+                              {/* Center Marker */}
+                              <div
+                                className={`absolute w-3.5 h-3.5 -translate-x-1/2 ${
+                                  row.markerType === 'circle'
+                                    ? 'rounded-full'
+                                    : row.markerType === 'diamond'
+                                    ? 'rotate-45'
+                                    : ''
+                                } ${row.isPreferred ? 'bg-[#8B0000]' : 'bg-slate-900'}`}
+                                style={{ left: `${centerPct}%` }}
+                              />
+                            </div>
+
+                            <div
+                              className={`col-span-3 text-left pl-3 text-xs md:text-sm font-bold whitespace-nowrap ${
+                                row.isPreferred ? 'text-[#8B0000]' : 'text-slate-900'
+                              }`}
+                            >
+                              {row.pah.toFixed(1)} ± {row.error.toFixed(1)} cm
+                              {row.isPreferred ? ' *' : ''}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* X-Axis */}
+                    <div className="grid grid-cols-12 gap-3 mt-2.5">
+                      <div className="col-span-3" />
+                      <div className="col-span-6 relative h-7 border-t-[1.5px] border-slate-800 pt-1.5">
+                        {ticks.map((tk) => (
+                          <div
+                            key={tk}
+                            className="absolute -translate-x-1/2 text-xs md:text-[13px] font-bold text-slate-800"
+                            style={{ left: `${toPct(tk)}%` }}
+                          >
+                            {tk}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="col-span-3 text-xs md:text-[13px] text-slate-700 font-bold pl-3 pt-1.5">cm</div>
+                    </div>
+
+                    <div className="text-center text-xs md:text-sm font-bold text-slate-900 mt-1.5 mb-4">
+                      {lang === 'vi'
+                        ? 'Chiều cao dự kiến trưởng thành (cm)'
+                        : 'Predicted Adult Height (cm)'}
+                    </div>
+
+                    {/* Compact Inline Legend Box matching Report Forest Plot */}
+                    <div className="border border-slate-400 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs md:text-[13px] text-slate-800 bg-slate-50/40">
+                      {fpRows.map((row) => (
+                        <div key={`leg-${row.key}`} className="inline-flex items-center gap-2">
+                          <span className="relative inline-flex items-center w-8 h-3.5">
+                            <span
+                              className={`w-full border-t-2 ${
+                                row.dashed ? 'border-dashed' : 'border-solid'
+                              } ${row.isPreferred ? 'border-[#8B0000]' : 'border-slate-900'}`}
+                            />
+                            <span
+                              className={`absolute left-1/2 -translate-x-1/2 w-2.5 h-2.5 ${
+                                row.markerType === 'circle'
+                                  ? 'rounded-full'
+                                  : row.markerType === 'diamond'
+                                  ? 'rotate-45'
+                                  : ''
+                              } ${row.isPreferred ? 'bg-[#8B0000]' : 'bg-slate-900'}`}
+                            />
+                          </span>
+                          <span className={row.isPreferred ? 'font-bold text-[#8B0000]' : 'font-semibold'}>
+                            {row.fullName}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div 
-                    className="w-full rounded-t-[2px] transition-all duration-1000 bg-[#1b365d] shadow-xs" 
-                    style={{ height: pahResult ? `${getPercentage(pahResult.pah)}%` : '5%' }}
-                  ></div>
-                  <div className="absolute -bottom-6 font-bold text-slate-800 text-xs md:text-sm">TW1</div>
-                </div>
-              )}
-
-              {/* PAH BP Bar */}
-              {useBp && !bpNoDataError && (
-                <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                  <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-slate-800 bg-white/95 px-1.5 py-0.5 rounded-xs border border-slate-200 shadow-2xs whitespace-nowrap z-20">
-                    {bpResult ? `${bpResult.pah} cm` : '--'}
-                  </div>
-                  <div 
-                    className="w-full rounded-t-[2px] transition-all duration-1000 bg-[#2c5282] shadow-xs" 
-                    style={{ height: bpResult ? `${getPercentage(bpResult.pah)}%` : '5%' }}
-                  ></div>
-                  <div className="absolute -bottom-6 font-bold text-slate-800 text-xs md:text-sm">BP</div>
-                </div>
-              )}
-
-              {/* PAH RWT Bar */}
-              {useRwt && !rwtNoDataError && (
-                <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                  <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-slate-800 bg-white/95 px-1.5 py-0.5 rounded-xs border border-slate-200 shadow-2xs whitespace-nowrap z-20">
-                    {rwtResult ? `${rwtResult.pah} cm` : '--'}
-                  </div>
-                  <div 
-                    className="w-full rounded-t-[2px] transition-all duration-1000 bg-[#4a6fa5] shadow-xs" 
-                    style={{ height: rwtResult ? `${getPercentage(rwtResult.pah)}%` : '5%' }}
-                  ></div>
-                  <div className="absolute -bottom-6 font-bold text-slate-800 text-xs md:text-sm">RWT</div>
-                </div>
-              )}
-
-              {/* AHP Thodberg-Martin (2012) Bar (only when ticked) */}
-              {bxV2Enabled && bxV2Result && (
-                <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                  <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-amber-800 bg-white/95 px-1.5 py-0.5 rounded-xs border border-amber-200 shadow-2xs whitespace-nowrap z-20">
-                    {bxV2Result.predictions.final_predicted_height_cm} cm
-                  </div>
-                  <div 
-                    className="w-full rounded-t-[2px] bg-amber-600 transition-all duration-1000 shadow-xs" 
-                    style={{ height: `${getPercentage(bxV2Result.predictions.final_predicted_height_cm)}%` }}
-                  ></div>
-                  <div className="absolute -bottom-6 font-bold text-amber-800 text-xs md:text-sm whitespace-nowrap">TM'12</div>
-                </div>
-              )}
-
-              {/* MPH Bar */}
-              <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-slate-600 bg-white/95 px-1.5 py-0.5 rounded-xs border border-slate-200 shadow-2xs whitespace-nowrap z-20">
-                  {mph ? `${mph} cm` : '--'}
-                </div>
-                <div 
-                  className="w-full rounded-t-[2px] bg-slate-400 transition-all duration-1000 shadow-xs" 
-                  style={{ height: mph ? `${getPercentage(mph)}%` : '5%' }}
-                ></div>
-                <div className="absolute -bottom-6 font-bold text-slate-600 text-xs md:text-sm">MPH</div>
-              </div>
-
-              {/* VN'20 Bar */}
-              <div className="flex flex-col items-center relative w-11 sm:w-14 md:w-16 z-10 h-full justify-end">
-                <div className="hidden md:block absolute -top-8 text-xs md:text-sm font-bold text-emerald-700 bg-white/95 px-1.5 py-0.5 rounded-xs border border-emerald-200 shadow-2xs whitespace-nowrap z-20">
-                  {vnAvgVal} cm
-                </div>
-                <div 
-                  className="w-full rounded-t-[2px] bg-emerald-600 transition-all duration-1000 shadow-xs" 
-                  style={{ height: `${getPercentage(vnAvgVal)}%` }}
-                ></div>
-                <div className="absolute -bottom-6 font-bold text-emerald-700 text-xs md:text-sm">VN'20</div>
-              </div>
+                );
+              })()}
             </div>
           </div>
-        </div>
-      </motion.div>
-    )}
-  </AnimatePresence>
+        </motion.div>
+      )}
+    </AnimatePresence>
   
           {/* Footer */}
           <div className="mt-4 pt-4 border-t border-gray-200/50 text-center relative">
@@ -2559,6 +2704,21 @@ function MainApp() {
                   </motion.div>
                 )}
               </AnimatePresence>
+            </div>
+
+            {/* zCore Typographic Logo at Bottom of App */}
+            <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-center">
+              <a
+                href="https://zcore.io.vn"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-baseline text-2xl tracking-[-0.03em] hover:opacity-80 transition-opacity select-none"
+                aria-label="zCore - zcore.io.vn"
+                title="zCore.io.vn"
+              >
+                <span className="italic font-extrabold text-[#0071e3] mr-[0.03em]">z</span>
+                <span className="not-italic font-bold text-[#1d1d1f]">Core</span>
+              </a>
             </div>
           </div>
         </div>

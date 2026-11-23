@@ -68,7 +68,7 @@ export const HeightPredictionChart: React.FC<HeightPredictionChartProps> = ({ da
 
   return (
     <div className="w-full overflow-x-auto bg-white rounded-xl border border-gray-200 p-4">
-      <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} style={{ minWidth: '400px' }}>
+      <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} style={{ minWidth: '400px', fontFamily: "'Nunito', sans-serif" }}>
         {/* X Axis Line */}
         <line x1={marginLeft} y1={height - marginBottom} x2={width - marginRight} y2={height - marginBottom} stroke="#000" strokeWidth={1} />
         

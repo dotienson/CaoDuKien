@@ -13,6 +13,7 @@ import {
   ImageRun,
   VerticalAlign,
   LineRuleType,
+  ExternalHyperlink,
 } from 'docx';
 import { saveAs } from 'file-saver';
 import pdfMake from 'pdfmake/build/pdfmake';
@@ -22,12 +23,85 @@ import { rwtGirls, rwtBoys, rwtErrorMargins, RWTCoefficient } from '../data/rwt'
 import { Coefficients } from '../data/twmc';
 import { BxV3PredictionResult } from '../data/bonexpertV2';
 
-// Initialize pdfMake VFS with bundled Roboto Unicode fonts (full Vietnamese diacritics support)
+// Initialize pdfMake VFS with bundled Roboto Unicode fonts + Nunito Clinical Font
 const resolvedVfs = (pdfFonts as any)?.pdfMake?.vfs || (pdfFonts as any)?.vfs || pdfFonts;
 if (typeof (pdfMake as any).addVirtualFileSystem === 'function') {
   (pdfMake as any).addVirtualFileSystem(resolvedVfs);
 } else {
   (pdfMake as any).vfs = resolvedVfs;
+}
+
+const CLINICAL_FONT_FAMILY = '"Nunito", Roboto, Arial, sans-serif';
+let _clinicalPdfFontLoaded = false;
+
+function _arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function _formatPdfTextWithGreekFallback(text: string): any[] {
+  return text
+    .split(/([αβγ]+)/g)
+    .filter(Boolean)
+    .map((segment) =>
+      /^[αβγ]+$/.test(segment) ? { text: segment, font: 'Roboto' } : { text: segment }
+    );
+}
+
+async function ensureClinicalFontsLoaded(): Promise<boolean> {
+  if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+    try {
+      await (document as any).fonts.ready;
+    } catch {
+      // ignore
+    }
+  }
+  if (_clinicalPdfFontLoaded) return true;
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
+  try {
+    const fontFiles = [
+      { key: 'Nunito-Regular.ttf', url: '/fonts/Nunito-Regular.ttf' },
+      { key: 'Nunito-Bold.ttf', url: '/fonts/Nunito-Bold.ttf' },
+      { key: 'Nunito-Italic.ttf', url: '/fonts/Nunito-Italic.ttf' },
+      { key: 'Nunito-BoldItalic.ttf', url: '/fonts/Nunito-BoldItalic.ttf' },
+    ];
+    const responses = await Promise.all(fontFiles.map((f) => fetch(f.url)));
+    if (responses.some((r) => !r.ok)) return false;
+    const buffers = await Promise.all(responses.map((r) => r.arrayBuffer()));
+    const vfsAddition: Record<string, string> = {};
+    fontFiles.forEach((f, idx) => {
+      vfsAddition[f.key] = _arrayBufferToBase64(buffers[idx]);
+    });
+    if (typeof (pdfMake as any).addVirtualFileSystem === 'function') {
+      (pdfMake as any).addVirtualFileSystem(vfsAddition);
+    } else {
+      (pdfMake as any).vfs = { ...((pdfMake as any).vfs || {}), ...vfsAddition };
+    }
+    (pdfMake as any).fonts = {
+      ...((pdfMake as any).fonts || {}),
+      Roboto: {
+        normal: 'Roboto-Regular.ttf',
+        bold: 'Roboto-Medium.ttf',
+        italics: 'Roboto-Italic.ttf',
+        bolditalics: 'Roboto-MediumItalic.ttf',
+      },
+      Nunito: {
+        normal: 'Nunito-Regular.ttf',
+        bold: 'Nunito-Bold.ttf',
+        italics: 'Nunito-Italic.ttf',
+        bolditalics: 'Nunito-BoldItalic.ttf',
+      },
+    };
+    _clinicalPdfFontLoaded = true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface PahSummaryRow {
@@ -84,6 +158,7 @@ export interface ClinicalReportPayload {
     fullName?: string;
     pah: number;
     error: number;
+    isPreferred?: boolean;
     style?: { lineDash?: string; markerType?: string };
   }>;
 }
@@ -267,13 +342,20 @@ function getMethodLegendMap(lang: 'vi' | 'en' = 'vi'): Record<string, string> {
     BP: 'BP: Bayley-Pinneau (1953)',
     RWT: 'RWT: Roche-Wainer-Thissen (1975)',
     'BoneXpert (AsiChi)': 'BX 3.1: BoneXpert AHP 3.1 (AsiChi)',
-    'AHP Thodberg-Martin (VN)': 'AHP TM (VN): Thodberg-Martin 2012 (NIN FH VN 2020)',
+    'Thodberg et al (VN)': 'Thodberg et al (VN): Thodberg-Martin 2012 (NIN FH VN 2020)',
+    'Thodberg et al (EU)': isEn
+      ? 'Thodberg et al (EU): Thodberg-Martin 2012 (Caucasian - Zurich)'
+      : 'Thodberg et al (EU): Thodberg-Martin 2012 (Châu Âu - Zurich)',
+    'Thodberg et al (Custom)': isEn
+      ? 'Thodberg et al (Custom): Thodberg-Martin 2012 (Custom)'
+      : 'Thodberg et al (Custom): Thodberg-Martin 2012 (Tùy chỉnh)',
+    'AHP Thodberg-Martin (VN)': 'Thodberg et al (VN): Thodberg-Martin 2012 (NIN FH VN 2020)',
     'AHP Thodberg-Martin (EU)': isEn
-      ? 'AHP TM (EU): Thodberg-Martin 2012 (Caucasian - Zurich)'
-      : 'AHP TM (EU): Thodberg-Martin 2012 (Châu Âu - Zurich)',
+      ? 'Thodberg et al (EU): Thodberg-Martin 2012 (Caucasian - Zurich)'
+      : 'Thodberg et al (EU): Thodberg-Martin 2012 (Châu Âu - Zurich)',
     'AHP Thodberg-Martin (Custom)': isEn
-      ? 'AHP TM (Custom): Thodberg-Martin 2012 (Custom)'
-      : 'AHP TM (Custom): Thodberg-Martin 2012 (Tùy chỉnh)',
+      ? 'Thodberg et al (Custom): Thodberg-Martin 2012 (Custom)'
+      : 'Thodberg et al (Custom): Thodberg-Martin 2012 (Tùy chỉnh)',
   };
 }
 
@@ -287,36 +369,36 @@ function drawMarker(
   ctx.beginPath();
   switch (markerType) {
     case 'square':
-      ctx.rect(xCenter - 4.5, y - 4.5, 9, 9);
+      ctx.rect(xCenter - 5.2, y - 5.2, 10.4, 10.4);
       break;
     case 'triangle':
-      ctx.moveTo(xCenter, y - 5.5);
-      ctx.lineTo(xCenter - 5.5, y + 4.5);
-      ctx.lineTo(xCenter + 5.5, y + 4.5);
+      ctx.moveTo(xCenter, y - 6.5);
+      ctx.lineTo(xCenter - 6.5, y + 5.2);
+      ctx.lineTo(xCenter + 6.5, y + 5.2);
       ctx.closePath();
       break;
     case 'diamond':
-      ctx.moveTo(xCenter, y - 6);
-      ctx.lineTo(xCenter + 6, y);
-      ctx.lineTo(xCenter, y + 6);
-      ctx.lineTo(xCenter - 6, y);
+      ctx.moveTo(xCenter, y - 7);
+      ctx.lineTo(xCenter + 7, y);
+      ctx.lineTo(xCenter, y + 7);
+      ctx.lineTo(xCenter - 7, y);
       ctx.closePath();
       break;
     case 'star':
       for (let j = 0; j < 5; j++) {
         ctx.lineTo(
-          xCenter + Math.cos(((18 + j * 72) / 180) * Math.PI) * 6.5,
-          y - Math.sin(((18 + j * 72) / 180) * Math.PI) * 6.5
+          xCenter + Math.cos(((18 + j * 72) / 180) * Math.PI) * 7.5,
+          y - Math.sin(((18 + j * 72) / 180) * Math.PI) * 7.5
         );
         ctx.lineTo(
-          xCenter + Math.cos(((54 + j * 72) / 180) * Math.PI) * 3.0,
-          y - Math.sin(((54 + j * 72) / 180) * Math.PI) * 3.0
+          xCenter + Math.cos(((54 + j * 72) / 180) * Math.PI) * 3.4,
+          y - Math.sin(((54 + j * 72) / 180) * Math.PI) * 3.4
         );
       }
       ctx.closePath();
       break;
     default:
-      ctx.arc(xCenter, y, 4.5, 0, Math.PI * 2);
+      ctx.arc(xCenter, y, 5.2, 0, Math.PI * 2);
       break;
   }
   if (filled) {
@@ -332,6 +414,7 @@ function generateForestPlotImage(
     fullName?: string;
     pah: number;
     error: number;
+    isPreferred?: boolean;
     style?: { lineDash?: string; markerType?: string };
   }>,
   mphVal?: number | null,
@@ -342,10 +425,8 @@ function generateForestPlotImage(
   const canvas = document.createElement('canvas');
   const scale = 2; // High-DPI rendering for crisp A4 print
   const logicalWidth = 820;
-  const rowHeight = 38;
-  const marginTop = 38;
-  const marginLeft = 225;
-  const marginRight = 150;
+  const marginLeft = 215;
+  const marginRight = 165;
 
   const hasMph = typeof mphVal === 'number' && !isNaN(mphVal) && mphVal >= 130;
 
@@ -355,6 +436,7 @@ function generateForestPlotImage(
     fullName?: string;
     pah: number;
     error: number;
+    isPreferred?: boolean;
     style?: { lineDash?: string; markerType?: string };
   }> = [
     ...(hasMph
@@ -366,12 +448,30 @@ function generateForestPlotImage(
               : 'MPH: Dải tiềm năng di truyền',
             pah: mphVal!,
             error: 8.5,
+            isPreferred: false,
             style: { lineDash: '10,4', markerType: 'diamond' },
           },
         ]
       : []),
     ...data,
   ];
+
+  // Dynamically adapt vertical dimensions to row count so the report stays airy and fits 1 A4 page even at max methods
+  const numRows = Math.max(1, plotRows.length);
+  const isDense = numRows >= 6;
+  const rowHeight =
+    numRows <= 3
+      ? 38
+      : numRows === 4
+      ? 35
+      : numRows === 5
+      ? 31
+      : numRows === 6
+      ? 27.5
+      : numRows === 7
+      ? 24.5
+      : 22;
+  const marginTop = isDense ? 37 : 41;
 
   // Build legend items matching plot rows
   const legendItems: Array<{
@@ -386,10 +486,11 @@ function generateForestPlotImage(
 
   // First measure inline legend rows on a scratch context
   const measureCtx = canvas.getContext('2d');
-  const legendMaxRowWidth = logicalWidth - 48;
-  const sampleGraphicWidth = 34;
-  const itemGapX = 20;
-  const legendRowHeight = 20;
+  const legendMaxRowWidth = logicalWidth - 28;
+  const sampleGraphicWidth = isDense ? 28 : 32;
+  const itemGapX = isDense ? 14 : 18;
+  const legendRowHeight = isDense ? 16.5 : 18.5;
+  const legendFont = `600 ${isDense ? '11px' : '11.5px'} ${CLINICAL_FONT_FAMILY}`;
 
   type PositionedLegendItem = {
     item: (typeof legendItems)[number];
@@ -403,7 +504,7 @@ function generateForestPlotImage(
   let currentX = 0;
 
   if (measureCtx) {
-    measureCtx.font = '11px Arial, sans-serif';
+    measureCtx.font = legendFont;
     legendItems.forEach((item) => {
       const textW = measureCtx.measureText(item.label).width;
       const totalItemW = sampleGraphicWidth + 6 + textW;
@@ -422,11 +523,11 @@ function generateForestPlotImage(
   }
 
   const totalLegendRows = positionedLegend.length > 0 ? currentRow + 1 : 1;
-  const legendBoxPaddingY = 8;
+  const legendBoxPaddingY = isDense ? 5 : 6;
   const legendHeight = totalLegendRows * legendRowHeight + legendBoxPaddingY * 2;
-  const axisZoneHeight = 52;
-  const plotBottom = marginTop + Math.max(1, plotRows.length) * rowHeight;
-  const logicalHeight = plotBottom + axisZoneHeight + legendHeight + 12;
+  const axisZoneHeight = isDense ? 40 : 44;
+  const plotBottom = marginTop + numRows * rowHeight;
+  const logicalHeight = Math.round(plotBottom + axisZoneHeight + legendHeight + 10);
 
   canvas.width = logicalWidth * scale;
   canvas.height = logicalHeight * scale;
@@ -441,13 +542,13 @@ function generateForestPlotImage(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
-  // Title inside chart
-  ctx.font = 'bold 14px Arial, sans-serif';
+  // Title inside chart (balanced with report headers on A4 with comfortable top padding)
+  ctx.font = `bold ${isDense ? '16.5px' : '17.5px'} ${CLINICAL_FONT_FAMILY}`;
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText(
-    isEn ? 'PREDICTED ADULT HEIGHT COMPARISON CHART' : 'BIỂU ĐỒ SO SÁNH CHIỀU CAO DỰ KIẾN',
+    isEn ? 'PREDICTED ADULT HEIGHT CHART' : 'BIỂU ĐỒ CHIỀU CAO DỰ KIẾN',
     logicalWidth / 2,
     10
   );
@@ -464,18 +565,18 @@ function generateForestPlotImage(
   const plotWidth = logicalWidth - marginLeft - marginRight;
   const xScale = (val: number) => marginLeft + ((val - xMin) / Math.max(1, xMax - xMin)) * plotWidth;
 
-  const plotTop = marginTop - 6;
+  const plotTop = marginTop - 4;
 
   // Horizontal X-axis line
   ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(marginLeft, plotBottom);
   ctx.lineTo(logicalWidth - marginRight, plotBottom);
   ctx.stroke();
 
   // X-axis ticks & grid lines
-  ctx.font = '12px Arial, sans-serif';
+  ctx.font = `bold 13px ${CLINICAL_FONT_FAMILY}`;
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
@@ -489,16 +590,16 @@ function generateForestPlotImage(
   for (let i = firstTick; i <= xMax; i += interval) {
     const x = xScale(i);
     ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(x, plotBottom);
-    ctx.lineTo(x, plotBottom + 5);
+    ctx.lineTo(x, plotBottom + 4);
     ctx.stroke();
-    ctx.fillText(`${i}`, x, plotBottom + 8);
+    ctx.fillText(`${i}`, x, plotBottom + 6);
 
     ctx.save();
     ctx.strokeStyle = '#d4d4d4';
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.85;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(x, plotTop);
@@ -507,18 +608,19 @@ function generateForestPlotImage(
     ctx.restore();
   }
 
-  // Larger X-axis title
-  ctx.font = 'bold 14.5px Arial, sans-serif';
+  // X-axis title
+  ctx.font = `bold ${isDense ? '13.5px' : '14.5px'} ${CLINICAL_FONT_FAMILY}`;
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillText(
     isEn ? 'Predicted Adult Height (cm)' : 'Chiều cao dự kiến trưởng thành (cm)',
     marginLeft + plotWidth / 2,
-    plotBottom + 26
+    plotBottom + 21
   );
 
   // Draw each plot row (MPH on top, then selected methods)
+  const whiskerHalf = isDense ? 5.5 : 6.5;
   plotRows.forEach((d, i) => {
     const y = marginTop + (i + 0.5) * rowHeight;
     const xCenter = xScale(d.pah);
@@ -537,16 +639,16 @@ function generateForestPlotImage(
     }
 
     // Method label on left
-    ctx.font = 'bold 13px Arial, sans-serif';
-    ctx.fillStyle = '#000000';
+    ctx.font = `bold ${isDense ? '13.5px' : '14px'} ${CLINICAL_FONT_FAMILY}`;
+    ctx.fillStyle = d.isPreferred ? '#8B0000' : '#000000';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillText(d.method, marginLeft - 14, y);
+    ctx.fillText(d.isPreferred ? `${d.method} *` : d.method, marginLeft - 14, y);
 
     // Error bar line
     ctx.save();
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = d.isPreferred ? '#8B0000' : '#000000';
+    ctx.lineWidth = d.isPreferred ? 2.6 : 2.1;
     if (d.style && d.style.lineDash) {
       ctx.setLineDash(d.style.lineDash.split(',').map(Number));
     }
@@ -557,34 +659,38 @@ function generateForestPlotImage(
     ctx.restore();
 
     // Whiskers
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = d.isPreferred ? '#8B0000' : '#000000';
+    ctx.lineWidth = d.isPreferred ? 2.2 : 1.9;
     ctx.beginPath();
-    ctx.moveTo(xLeft, y - 6);
-    ctx.lineTo(xLeft, y + 6);
-    ctx.moveTo(xRight, y - 6);
-    ctx.lineTo(xRight, y + 6);
+    ctx.moveTo(xLeft, y - whiskerHalf);
+    ctx.lineTo(xLeft, y + whiskerHalf);
+    ctx.moveTo(xRight, y - whiskerHalf);
+    ctx.lineTo(xRight, y + whiskerHalf);
     ctx.stroke();
 
     // Point estimate marker
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = d.isPreferred ? '#8B0000' : '#000000';
     drawMarker(ctx, d.style?.markerType, xCenter, y, true);
 
     // Value label on right
     ctx.textAlign = 'left';
-    ctx.font = 'bold 12.5px Arial, sans-serif';
-    ctx.fillStyle = '#000000';
-    ctx.fillText(`${d.pah.toFixed(1)} ± ${d.error.toFixed(1)} cm`, logicalWidth - marginRight + 12, y);
+    ctx.font = `bold ${isDense ? '13px' : '13.5px'} ${CLINICAL_FONT_FAMILY}`;
+    ctx.fillStyle = d.isPreferred ? '#8B0000' : '#000000';
+    ctx.fillText(
+      `${d.pah.toFixed(1)} ± ${d.error.toFixed(1)} cm${d.isPreferred ? ' *' : ''}`,
+      logicalWidth - marginRight + 12,
+      y
+    );
   });
 
   // Draw Compact Inline Horizontal Legend Box at the bottom of the chart
   const legendTop = plotBottom + axisZoneHeight;
-  const legendLeft = 16;
-  const legendWidth = logicalWidth - 32;
+  const legendLeft = 14;
+  const legendWidth = logicalWidth - 28;
 
   ctx.save();
   ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1.1;
   ctx.strokeRect(legendLeft, legendTop, legendWidth, legendHeight);
 
   // Center each row of legend items horizontally inside the box
@@ -593,7 +699,7 @@ function generateForestPlotImage(
     if (rowEntries.length === 0) continue;
     const lastEntry = rowEntries[rowEntries.length - 1];
     const rowContentWidth = lastEntry.x + lastEntry.width;
-    const rowStartX = legendLeft + Math.max(10, (legendWidth - rowContentWidth) / 2);
+    const rowStartX = legendLeft + Math.max(8, (legendWidth - rowContentWidth) / 2);
     const itemY = legendTop + legendBoxPaddingY + (r + 0.5) * legendRowHeight;
 
     rowEntries.forEach((entry) => {
@@ -603,7 +709,7 @@ function generateForestPlotImage(
 
       ctx.save();
       ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.9;
       if (entry.item.lineDash) {
         ctx.setLineDash(entry.item.lineDash.split(',').map(Number));
       }
@@ -616,7 +722,7 @@ function generateForestPlotImage(
       ctx.fillStyle = '#000000';
       drawMarker(ctx, entry.item.markerType, sampleXCenter, itemY, true);
 
-      ctx.font = '11px Arial, sans-serif';
+      ctx.font = legendFont;
       ctx.fillStyle = '#000000';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -647,20 +753,24 @@ function formatDateVN(dateStr?: string): string {
 }
 
 function getSafeFileName(
-  patientName: string | undefined,
-  ext: 'docx' | 'pdf',
-  lang: 'vi' | 'en' = 'vi'
+  examDate: string | undefined,
+  ext: 'docx' | 'pdf'
 ): string {
-  const today = new Date();
-  const dateStr = `${today.getDate().toString().padStart(2, '0')}-${(today.getMonth() + 1)
+  const now = new Date();
+  const hhmm = `${now.getHours().toString().padStart(2, '0')}${now
+    .getMinutes()
     .toString()
-    .padStart(2, '0')}-${today.getFullYear()}`;
-  const isEn = lang === 'en';
-  const cleanName =
-    patientName && patientName.trim() ? patientName.trim() : isEn ? 'Patient' : 'BenhNhi';
-  return isEn
-    ? `PAH_Report_${cleanName}_${dateStr}_Dr_Do_Tien_Son.${ext}`
-    : `Bao_Cao_PAH_${cleanName}_${dateStr}_BS_Do_Tien_Son.${ext}`;
+    .padStart(2, '0')}`;
+  let examDateStr = `${now.getDate().toString().padStart(2, '0')}-${(now.getMonth() + 1)
+    .toString()
+    .padStart(2, '0')}-${now.getFullYear()}`;
+  if (examDate && /^\d{4}-\d{2}-\d{2}$/.test(examDate.trim())) {
+    const [y, m, d] = examDate.trim().split('-');
+    examDateStr = `${d}-${m}-${y}`;
+  } else if (examDate && examDate.trim()) {
+    examDateStr = examDate.trim().replace(/[\/\\:*?"<>|]/g, '-');
+  }
+  return `PAHzCore ${hhmm} ${examDateStr} BS Do Tien Son.${ext}`;
 }
 
 /**
@@ -766,12 +876,15 @@ function filterReportConclusionLines(conclusionText: string): string[] {
 
 export async function exportDocx(payload: ClinicalReportPayload) {
   try {
+    await ensureClinicalFontsLoaded();
     const { patientData, summaryRows, conclusionText, chartData, lang = 'vi' } = payload;
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
     const forestPlot =
-      chartData && chartData.length > 0 ? generateForestPlotImage(chartData, numericMph, lang) : null;
+      chartData && chartData.length > 0
+        ? generateForestPlotImage(chartData, numericMph, lang)
+        : null;
     const signatureImg =
       patientData.digitalSign && !patientData.isTeleconsultation ? await loadSignatureImage() : null;
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
@@ -1052,7 +1165,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           document: {
             run: {
               size: 21, // 10.5pt
-              font: 'Times New Roman',
+              font: 'Nunito',
               color: '000000',
             },
             paragraph: {
@@ -1202,11 +1315,29 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                   superScript: true,
                                   color: '000000',
                                 }),
-                                new TextRun({
-                                  text: ' by Dr.Son',
-                                  bold: false,
-                                  size: 26, // 13pt
-                                  color: '333333',
+                                new ExternalHyperlink({
+                                  link: 'https://zcore.io.vn',
+                                  children: [
+                                    new TextRun({
+                                      text: isEn ? ' by ' : ' từ ',
+                                      bold: false,
+                                      size: 32, // 16pt - equal to PAH Calc
+                                      color: '333333',
+                                    }),
+                                    new TextRun({
+                                      text: 'z',
+                                      bold: true,
+                                      italics: true,
+                                      size: 32, // 16pt
+                                      color: '0071E3',
+                                    }),
+                                    new TextRun({
+                                      text: 'Core',
+                                      bold: true,
+                                      size: 32, // 16pt
+                                      color: '1D1D1F',
+                                    }),
+                                  ],
                                 }),
                               ],
                             }),
@@ -1216,7 +1347,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                 new TextRun({
                                   text: 'Predict Adult Height Multi-modals',
                                   italics: true,
-                                  size: 17, // 8.5pt - balanced width matching PAH Calc® by Dr.Son
+                                  size: 17, // 8.5pt - balanced width matching PAH Calc® by zCore
                                   color: '333333',
                                 }),
                               ],
@@ -1303,11 +1434,29 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                   superScript: true,
                                   color: '000000',
                                 }),
-                                new TextRun({
-                                  text: ' by Dr.Son',
-                                  bold: false,
-                                  size: 26, // 13pt
-                                  color: '333333',
+                                new ExternalHyperlink({
+                                  link: 'https://zcore.io.vn',
+                                  children: [
+                                    new TextRun({
+                                      text: isEn ? ' by ' : ' từ ',
+                                      bold: false,
+                                      size: 32, // 16pt - equal to PAH Calc
+                                      color: '333333',
+                                    }),
+                                    new TextRun({
+                                      text: 'z',
+                                      bold: true,
+                                      italics: true,
+                                      size: 32, // 16pt
+                                      color: '0071E3',
+                                    }),
+                                    new TextRun({
+                                      text: 'Core',
+                                      bold: true,
+                                      size: 32, // 16pt
+                                      color: '1D1D1F',
+                                    }),
+                                  ],
                                 }),
                               ],
                             }),
@@ -1468,7 +1617,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
               ],
             }),
 
-            new Paragraph({ spacing: { before: 60, after: 30 }, text: '' }),
+            new Paragraph({ spacing: { before: 32, after: 12 }, text: '' }),
 
             // SECTION II: SUMMARY TABLE OF PAH RESULTS & INTERMEDIATE METRICS
             ...(summaryRows.length > 0
@@ -1482,7 +1631,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                           new TableCell({
                             columnSpan: 4,
                             shading: { fill: 'FFFFFF' },
-                            margins: { top: 44, bottom: 44, left: 140, right: 140 },
+                            margins: { top: 40, bottom: 40, left: 140, right: 140 },
                             children: [
                               new Paragraph({
                                 spacing: { before: 0, after: 0, line: 220, lineRule: LineRuleType.EXACT },
@@ -1504,7 +1653,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                       ...summaryTableRows,
                     ],
                   }),
-                  new Paragraph({ spacing: { before: 60, after: 30 }, text: '' }),
+                  new Paragraph({ spacing: { before: 32, after: 12 }, text: '' }),
                 ]
               : []),
 
@@ -1650,7 +1799,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
             // SECTION IV: FOREST PLOT CHART IN A 100%-WIDTH BOX MATCHING THE CONCLUSION BOX
             ...(forestPlot && forestPlot.uint8Array.length > 0
               ? [
-                  new Paragraph({ spacing: { before: 60, after: 30 }, text: '' }),
+                  new Paragraph({ spacing: { before: 28, after: 10 }, text: '' }),
                   new Table({
                     width: { size: 100, type: WidthType.PERCENTAGE },
                     borders: {
@@ -1666,7 +1815,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                         children: [
                           new TableCell({
                             shading: { fill: 'FFFFFF' },
-                            margins: { top: 60, bottom: 60, left: 60, right: 60 },
+                            margins: { top: 48, bottom: 48, left: 50, right: 50 },
                             children: [
                               new Paragraph({
                                 alignment: AlignmentType.CENTER,
@@ -1696,7 +1845,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
     });
 
     const blob = await Packer.toBlob(doc);
-    saveAs(blob, getSafeFileName(patientData.name, 'docx', lang));
+    saveAs(blob, getSafeFileName(patientData.examDate, 'docx'));
   } catch (error) {
     console.error('Error exporting DOCX:', error);
   }
@@ -1704,12 +1853,15 @@ export async function exportDocx(payload: ClinicalReportPayload) {
 
 export async function exportPdf(payload: ClinicalReportPayload) {
   try {
+    const useNunitoPdf = await ensureClinicalFontsLoaded();
     const { patientData, summaryRows, conclusionText, chartData, lang = 'vi' } = payload;
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
     const forestPlot =
-      chartData && chartData.length > 0 ? generateForestPlotImage(chartData, numericMph, lang) : null;
+      chartData && chartData.length > 0
+        ? generateForestPlotImage(chartData, numericMph, lang)
+        : null;
     const signatureImg =
       patientData.digitalSign && !patientData.isTeleconsultation ? await loadSignatureImage() : null;
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
@@ -1805,8 +1957,8 @@ export async function exportPdf(payload: ClinicalReportPayload) {
       vLineColor: () => '#000000',
       paddingLeft: () => 4,
       paddingRight: () => 4,
-      paddingTop: () => 4,
-      paddingBottom: () => 4,
+      paddingTop: () => 4.5,
+      paddingBottom: () => 4.5,
     };
 
     // Build Section II Summary Table Body for PDF
@@ -1901,9 +2053,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
               text: isEn ? 'Model Metrics & Coefficients: ' : 'Chỉ số & Hệ số mô hình: ',
               bold: true,
             },
-            {
-              text: allMetricsText,
-            },
+            ..._formatPdfTextWithGreekFallback(allMetricsText),
           ],
         },
         {},
@@ -1920,7 +2070,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
       pageOrientation: 'portrait',
       pageMargins: [34, 22, 34, 48],
       defaultStyle: {
-        font: 'Roboto',
+        font: useNunitoPdf ? 'Nunito' : 'Roboto',
         fontSize: 9.5,
         color: '#000000',
         lineHeight: 1.2,
@@ -1993,7 +2143,9 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                         text: [
                           { text: 'PAH Calc', bold: true, fontSize: 15, color: '#000000' },
                           { text: '®', bold: true, fontSize: 10.5, sup: true, color: '#000000' },
-                          { text: ' by Dr.Son', bold: false, fontSize: 12.5, color: '#333333' },
+                          { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 15, color: '#333333', link: 'https://zcore.io.vn' },
+                          { text: 'z', bold: true, italics: true, fontSize: 15, color: '#0071e3', link: 'https://zcore.io.vn' },
+                          { text: 'Core', bold: true, fontSize: 15, color: '#1d1d1f', link: 'https://zcore.io.vn' },
                         ],
                         lineHeight: 1.0,
                       },
@@ -2054,7 +2206,9 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                     text: [
                       { text: 'PAH Calc', bold: true, fontSize: 15, color: '#000000' },
                       { text: '®', bold: true, fontSize: 10.5, sup: true, color: '#000000' },
-                      { text: ' by Dr.Son', bold: false, fontSize: 12.5, color: '#333333' },
+                      { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 15, color: '#333333', link: 'https://zcore.io.vn' },
+                      { text: 'z', bold: true, italics: true, fontSize: 15, color: '#0071e3', link: 'https://zcore.io.vn' },
+                      { text: 'Core', bold: true, fontSize: 15, color: '#1d1d1f', link: 'https://zcore.io.vn' },
                     ],
                     lineHeight: 1.05,
                   },
@@ -2242,7 +2396,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
             ],
           },
           layout: outerBoxLayout,
-          margin: [0, 0, 0, 8],
+          margin: [0, 0, 0, 5],
         },
 
         // SECTION II: SUMMARY TABLE OF PAH RESULTS
@@ -2255,7 +2409,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                   body: summaryBody,
                 },
                 layout: blackGridLayout,
-                margin: [0, 0, 0, 8],
+                margin: [0, 0, 0, 5],
               },
             ]
           : []),
@@ -2357,7 +2511,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
             ],
           },
           layout: outerBoxLayout,
-          margin: [0, 0, 0, 8],
+          margin: [0, 0, 0, 5],
         },
 
         // SECTION IV: FOREST PLOT IMAGE IN A 100%-WIDTH BOX MATCHING CONCLUSION BOX
@@ -2384,7 +2538,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
       ],
     };
 
-    pdfMake.createPdf(docDefinition).download(getSafeFileName(patientData.name, 'pdf', lang));
+    pdfMake.createPdf(docDefinition).download(getSafeFileName(patientData.examDate, 'pdf'));
   } catch (error) {
     console.error('Error exporting PDF:', error);
   }
@@ -2543,7 +2697,7 @@ export async function exportBpRwtFlowDocx() {
       styles: {
         default: {
           document: {
-            run: { size: 22, font: 'Arial' },
+            run: { size: 22, font: 'Nunito' },
             paragraph: { spacing: { line: 260, before: 60, after: 60 } },
           },
         },
