@@ -143,6 +143,7 @@ export interface ClinicalReportPayload {
     isTeleconsultation?: boolean;
     hideCoefficients?: boolean;
     digitalSign?: boolean;
+    signedTimestamp?: string;
     boneXpertPah?: string;
   };
   summaryRows: PahSummaryRow[];
@@ -170,7 +171,16 @@ interface ForestPlotRenderResult {
   height: number;
 }
 
-async function loadSignatureImage(): Promise<ForestPlotRenderResult | null> {
+export function formatVerifiedTimestamp(date: Date = new Date()): string {
+  const hh = date.getHours().toString().padStart(2, '0');
+  const mm = date.getMinutes().toString().padStart(2, '0');
+  const ss = date.getSeconds().toString().padStart(2, '0');
+  const dd = date.getDate().toString().padStart(2, '0');
+  const mo = (date.getMonth() + 1).toString().padStart(2, '0');
+  return `${hh}${mm}${ss} ${dd}${mo}`;
+}
+
+export async function loadSignatureImage(): Promise<ForestPlotRenderResult | null> {
   if (typeof document === 'undefined') return null;
   return new Promise((resolve) => {
     const img = new Image();
@@ -418,7 +428,8 @@ function generateForestPlotImage(
     style?: { lineDash?: string; markerType?: string };
   }>,
   mphVal?: number | null,
-  lang: 'vi' | 'en' = 'vi'
+  lang: 'vi' | 'en' = 'vi',
+  reserveSignatureSpace = false
 ): ForestPlotRenderResult {
   const isEn = lang === 'en';
   const methodLegendMap = getMethodLegendMap(lang);
@@ -459,7 +470,7 @@ function generateForestPlotImage(
   // Dynamically adapt vertical dimensions to row count so the report stays airy and fits 1 A4 page even at max methods
   const numRows = Math.max(1, plotRows.length);
   const isDense = numRows >= 6;
-  const rowHeight =
+  const baseRowHeight =
     numRows <= 3
       ? 38
       : numRows === 4
@@ -471,7 +482,11 @@ function generateForestPlotImage(
       : numRows === 7
       ? 24.5
       : 22;
-  const marginTop = isDense ? 37 : 41;
+  const rowHeight =
+    reserveSignatureSpace && numRows >= 5
+      ? Math.max(19, baseRowHeight - 2.5)
+      : baseRowHeight;
+  const marginTop = (isDense ? 37 : 41) - (reserveSignatureSpace && numRows >= 6 ? 3 : 0);
 
   // Build legend items matching plot rows
   const legendItems: Array<{
@@ -881,12 +896,13 @@ export async function exportDocx(payload: ClinicalReportPayload) {
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
+    const hasDigitalSig = Boolean(patientData.digitalSign && !patientData.isTeleconsultation);
     const forestPlot =
       chartData && chartData.length > 0
-        ? generateForestPlotImage(chartData, numericMph, lang)
+        ? generateForestPlotImage(chartData, numericMph, lang, hasDigitalSig)
         : null;
-    const signatureImg =
-      patientData.digitalSign && !patientData.isTeleconsultation ? await loadSignatureImage() : null;
+    const signatureImg = hasDigitalSig ? await loadSignatureImage() : null;
+    const verifiedTs = patientData.signedTimestamp || formatVerifiedTimestamp();
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
 
     const blackBoxBorders = {
@@ -907,22 +923,47 @@ export async function exportDocx(payload: ClinicalReportPayload) {
         ],
       });
 
-    const caMinusBaAndAphvLine =
-      !patientData.noBoneAge &&
-      patientData.caMinusBa !== null &&
-      patientData.caMinusBa !== undefined
-        ? isEn
-          ? `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} yrs${
-              patientData.estimatedAphv !== null && patientData.estimatedAphv !== undefined
-                ? `  ;  Estimated APHV: ~ ${patientData.estimatedAphv} yrs`
-                : ''
-            }`
-          : `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} năm${
-              patientData.estimatedAphv !== null && patientData.estimatedAphv !== undefined
-                ? `  ;  APHV dự kiến: ~ ${patientData.estimatedAphv} tuổi`
-                : ''
-            }`
-        : '---';
+    const caMinusBaParagraph = new Paragraph({
+      spacing: { before: 25, after: 25 },
+      children: [
+        new TextRun({
+          text: isEn ? 'CA - BA: ' : 'Độ lệch CA - BA: ',
+          bold: true,
+          size: 20,
+          color: '000000',
+        }),
+        ...(!patientData.noBoneAge &&
+        patientData.caMinusBa !== null &&
+        patientData.caMinusBa !== undefined
+          ? [
+              new TextRun({
+                text: isEn
+                  ? `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} yrs`
+                  : `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} năm`,
+                size: 20,
+                color: '000000',
+              }),
+              ...(patientData.estimatedAphv !== null && patientData.estimatedAphv !== undefined
+                ? [
+                    new TextRun({
+                      text: isEn ? '  Estimated APHV: ' : '  APHV dự kiến: ',
+                      bold: true,
+                      size: 20,
+                      color: '000000',
+                    }),
+                    new TextRun({
+                      text: isEn
+                        ? `~ ${patientData.estimatedAphv} yrs`
+                        : `~ ${patientData.estimatedAphv} tuổi`,
+                      size: 20,
+                      color: '000000',
+                    }),
+                  ]
+                : []),
+            ]
+          : [new TextRun({ text: '---', size: 20, color: '000000' })]),
+      ],
+    });
 
     const anthropometryDisplay = isEn
       ? `Height ${patientData.currentHeight} cm${
@@ -1179,102 +1220,36 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           properties: {
             page: {
               margin: {
-                top: 660,
+                top: 640,
                 right: 860,
-                bottom: 780,
+                bottom: 700,
                 left: 860,
-                footer: 520,
+                footer: 460,
               },
             },
           },
           footers: {
             default: new Footer({
               children: [
-                signatureImg && signatureImg.uint8Array.length > 0
-                  ? new Table({
-                      width: { size: 100, type: WidthType.PERCENTAGE },
-                      borders: {
-                        top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                        bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                        left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                        right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                        insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                        insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-                      },
-                      rows: [
-                        new TableRow({
-                          children: [
-                            new TableCell({
-                              width: { size: 86, type: WidthType.PERCENTAGE },
-                              verticalAlign: VerticalAlign.CENTER,
-                              margins: { top: 0, bottom: 0, left: 0, right: 20 },
-                              children: [
-                                new Paragraph({
-                                  alignment: AlignmentType.JUSTIFIED,
-                                  spacing: { before: 0, after: 0, line: 210 },
-                                  children: [
-                                    new TextRun({
-                                      text: footerPrefix,
-                                      bold: true,
-                                      italics: true,
-                                      size: 14, // 7pt - fits strictly in 2 lines
-                                      color: '333333',
-                                    }),
-                                    new TextRun({
-                                      text: footerBodyText,
-                                      italics: true,
-                                      size: 14, // 7pt - fits strictly in 2 lines
-                                      color: '333333',
-                                    }),
-                                  ],
-                                }),
-                              ],
-                            }),
-                            new TableCell({
-                              width: { size: 14, type: WidthType.PERCENTAGE },
-                              verticalAlign: VerticalAlign.CENTER,
-                              margins: { top: 0, bottom: 0, left: 10, right: 0 },
-                              children: [
-                                new Paragraph({
-                                  alignment: AlignmentType.RIGHT,
-                                  indent: { right: -160 },
-                                  spacing: { before: 0, after: 0 },
-                                  children: [
-                                    new ImageRun({
-                                      data: signatureImg.uint8Array,
-                                      transformation: {
-                                        width: 68,
-                                        height: Math.round((68 / signatureImg.width) * signatureImg.height),
-                                      },
-                                      type: 'png',
-                                    }),
-                                  ],
-                                }),
-                              ],
-                            }),
-                          ],
-                        }),
-                      ],
-                    })
-                  : new Paragraph({
-                      alignment: AlignmentType.JUSTIFIED,
-                      spacing: { before: 0, after: 0, line: 210 },
-                      children: [
-                        new TextRun({
-                          text: footerPrefix,
-                          bold: true,
-                          italics: true,
-                          size: footerFontSize,
-                          color: '333333',
-                        }),
-                        new TextRun({
-                          text: footerBodyText,
-                          italics: true,
-                          size: footerFontSize,
-                          color: '333333',
-                        }),
-                      ],
+                new Paragraph({
+                  alignment: AlignmentType.JUSTIFIED,
+                  spacing: { before: 0, after: 0, line: 210 },
+                  children: [
+                    new TextRun({
+                      text: footerPrefix,
+                      bold: true,
+                      italics: true,
+                      size: footerFontSize,
+                      color: '333333',
                     }),
+                    new TextRun({
+                      text: footerBodyText,
+                      italics: true,
+                      size: footerFontSize,
+                      color: '333333',
+                    }),
+                  ],
+                }),
               ],
             }),
           },
@@ -1321,7 +1296,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                     new TextRun({
                                       text: isEn ? ' by ' : ' từ ',
                                       bold: false,
-                                      size: 32, // 16pt - equal to PAH Calc
+                                      size: 22, // 11pt - smaller than zCore
                                       color: '333333',
                                     }),
                                     new TextRun({
@@ -1440,7 +1415,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                     new TextRun({
                                       text: isEn ? ' by ' : ' từ ',
                                       bold: false,
-                                      size: 32, // 16pt - equal to PAH Calc
+                                      size: 22, // 11pt - smaller than zCore
                                       color: '333333',
                                     }),
                                     new TextRun({
@@ -1571,14 +1546,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                             ? `${patientData.effectiveBoneAge} yrs`
                             : `${patientData.effectiveBoneAge} tuổi`
                         ),
-                        ...(!patientData.noBoneAge
-                          ? [
-                              makeInfoLine(
-                                isEn ? 'CA - BA' : 'Độ lệch CA - BA',
-                                caMinusBaAndAphvLine
-                              ),
-                            ]
-                          : []),
+                        ...(!patientData.noBoneAge ? [caMinusBaParagraph] : []),
                       ],
                     }),
                     new TableCell({
@@ -1839,6 +1807,78 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                   }),
                 ]
               : []),
+
+            // VERIFIED DIGITAL SIGNATURE BLOCK BELOW CHART/TABLE (RIGHT-ALIGNED, COMPACT)
+            ...(signatureImg && signatureImg.uint8Array.length > 0
+              ? [
+                  new Paragraph({ spacing: { before: 40, after: 0 }, text: '' }),
+                  new Table({
+                    width: { size: 100, type: WidthType.PERCENTAGE },
+                    borders: {
+                      top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                    },
+                    rows: [
+                      new TableRow({
+                        children: [
+                          new TableCell({
+                            width: { size: 76, type: WidthType.PERCENTAGE },
+                            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+                            children: [new Paragraph({ spacing: { before: 0, after: 0 }, text: '' })],
+                          }),
+                          new TableCell({
+                            width: { size: 24, type: WidthType.PERCENTAGE },
+                            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+                            children: [
+                              new Paragraph({
+                                alignment: AlignmentType.CENTER,
+                                spacing: { before: 0, after: 15 },
+                                children: [
+                                  new ImageRun({
+                                    data: signatureImg.uint8Array,
+                                    transformation: {
+                                      width: 48,
+                                      height: Math.round((48 / signatureImg.width) * signatureImg.height),
+                                    },
+                                    type: 'png',
+                                  }),
+                                ],
+                              }),
+                              new Paragraph({
+                                alignment: AlignmentType.CENTER,
+                                spacing: { before: 0, after: 0, line: 150, lineRule: LineRuleType.EXACT },
+                                children: [
+                                  new TextRun({
+                                    text: 'Do Tien Son, MD.',
+                                    bold: true,
+                                    size: 13, // 6.5pt
+                                    color: '1E293B',
+                                  }),
+                                ],
+                              }),
+                              new Paragraph({
+                                alignment: AlignmentType.CENTER,
+                                spacing: { before: 0, after: 0, line: 145, lineRule: LineRuleType.EXACT },
+                                children: [
+                                  new TextRun({
+                                    text: `Hanoi ${verifiedTs}`,
+                                    size: 12, // 6pt
+                                    color: '475569',
+                                  }),
+                                ],
+                              }),
+                            ],
+                          }),
+                        ],
+                      }),
+                    ],
+                  }),
+                ]
+              : []),
           ],
         },
       ],
@@ -1858,30 +1898,14 @@ export async function exportPdf(payload: ClinicalReportPayload) {
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
+    const hasDigitalSig = Boolean(patientData.digitalSign && !patientData.isTeleconsultation);
     const forestPlot =
       chartData && chartData.length > 0
-        ? generateForestPlotImage(chartData, numericMph, lang)
+        ? generateForestPlotImage(chartData, numericMph, lang, hasDigitalSig)
         : null;
-    const signatureImg =
-      patientData.digitalSign && !patientData.isTeleconsultation ? await loadSignatureImage() : null;
+    const signatureImg = hasDigitalSig ? await loadSignatureImage() : null;
+    const verifiedTs = patientData.signedTimestamp || formatVerifiedTimestamp();
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
-
-    const caMinusBaAndAphvLine =
-      !patientData.noBoneAge &&
-      patientData.caMinusBa !== null &&
-      patientData.caMinusBa !== undefined
-        ? isEn
-          ? `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} yrs${
-              patientData.estimatedAphv !== null && patientData.estimatedAphv !== undefined
-                ? `  ;  Estimated APHV: ~ ${patientData.estimatedAphv} yrs`
-                : ''
-            }`
-          : `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} năm${
-              patientData.estimatedAphv !== null && patientData.estimatedAphv !== undefined
-                ? `  ;  APHV dự kiến: ~ ${patientData.estimatedAphv} tuổi`
-                : ''
-            }`
-        : '---';
 
     const anthropometryDisplay = isEn
       ? `Height ${patientData.currentHeight} cm${
@@ -2068,68 +2092,33 @@ export async function exportPdf(payload: ClinicalReportPayload) {
     const docDefinition: any = {
       pageSize: 'A4',
       pageOrientation: 'portrait',
-      pageMargins: [34, 22, 34, 48],
+      pageMargins: [34, 20, 34, 42],
       defaultStyle: {
         font: useNunitoPdf ? 'Nunito' : 'Roboto',
         fontSize: 9.5,
         color: '#000000',
         lineHeight: 1.2,
       },
-      footer:
-        signatureImg && signatureImg.dataUrl
-          ? {
-              margin: [34, 0, 14, 12],
-              columns: [
-                {
-                  width: '*',
-                  alignment: 'justify',
-                  margin: [0, 2, 0, 0],
-                  lineHeight: 1.12,
-                  text: [
-                    {
-                      text: footerPrefix,
-                      bold: true,
-                      italics: true,
-                      fontSize: 6.8,
-                      color: '#333333',
-                    },
-                    {
-                      text: footerBodyText,
-                      italics: true,
-                      fontSize: 6.8,
-                      color: '#333333',
-                    },
-                  ],
-                },
-                {
-                  width: 72,
-                  image: signatureImg.dataUrl,
-                  fit: [68, 25],
-                  alignment: 'right',
-                  margin: [4, -2, 0, 0],
-                },
-              ],
-            }
-          : {
-              margin: [34, 2, 34, 12],
-              lineHeight: 1.12,
-              text: [
-                {
-                  text: footerPrefix,
-                  bold: true,
-                  italics: true,
-                  fontSize: pdfFooterFontSize,
-                  color: '#333333',
-                },
-                {
-                  text: footerBodyText,
-                  italics: true,
-                  fontSize: pdfFooterFontSize,
-                  color: '#333333',
-                },
-              ],
-              alignment: 'justify',
-            },
+      footer: {
+        margin: [34, 2, 34, 10],
+        lineHeight: 1.12,
+        text: [
+          {
+            text: footerPrefix,
+            bold: true,
+            italics: true,
+            fontSize: pdfFooterFontSize,
+            color: '#333333',
+          },
+          {
+            text: footerBodyText,
+            italics: true,
+            fontSize: pdfFooterFontSize,
+            color: '#333333',
+          },
+        ],
+        alignment: 'justify',
+      },
       content: [
         // BRAND HEADER
         {
@@ -2143,7 +2132,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                         text: [
                           { text: 'PAH Calc', bold: true, fontSize: 15, color: '#000000' },
                           { text: '®', bold: true, fontSize: 10.5, sup: true, color: '#000000' },
-                          { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 15, color: '#333333', link: 'https://zcore.io.vn' },
+                          { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 10.5, color: '#333333', link: 'https://zcore.io.vn' },
                           { text: 'z', bold: true, italics: true, fontSize: 15, color: '#0071e3', link: 'https://zcore.io.vn' },
                           { text: 'Core', bold: true, fontSize: 15, color: '#1d1d1f', link: 'https://zcore.io.vn' },
                         ],
@@ -2206,7 +2195,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                     text: [
                       { text: 'PAH Calc', bold: true, fontSize: 15, color: '#000000' },
                       { text: '®', bold: true, fontSize: 10.5, sup: true, color: '#000000' },
-                      { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 15, color: '#333333', link: 'https://zcore.io.vn' },
+                      { text: isEn ? ' by ' : ' từ ', bold: false, fontSize: 10.5, color: '#333333', link: 'https://zcore.io.vn' },
                       { text: 'z', bold: true, italics: true, fontSize: 15, color: '#0071e3', link: 'https://zcore.io.vn' },
                       { text: 'Core', bold: true, fontSize: 15, color: '#1d1d1f', link: 'https://zcore.io.vn' },
                     ],
@@ -2321,7 +2310,32 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                                 text: isEn ? 'CA - BA: ' : 'Độ lệch CA - BA: ',
                                 bold: true,
                               },
-                              { text: caMinusBaAndAphvLine },
+                              ...(patientData.caMinusBa !== null &&
+                              patientData.caMinusBa !== undefined
+                                ? [
+                                    {
+                                      text: isEn
+                                        ? `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} yrs`
+                                        : `${patientData.caMinusBa > 0 ? '+' : ''}${patientData.caMinusBa} năm`,
+                                    },
+                                    ...(patientData.estimatedAphv !== null &&
+                                    patientData.estimatedAphv !== undefined
+                                      ? [
+                                          {
+                                            text: isEn
+                                              ? '  Estimated APHV: '
+                                              : '  APHV dự kiến: ',
+                                            bold: true,
+                                          },
+                                          {
+                                            text: isEn
+                                              ? `~ ${patientData.estimatedAphv} yrs`
+                                              : `~ ${patientData.estimatedAphv} tuổi`,
+                                          },
+                                        ]
+                                      : []),
+                                  ]
+                                : [{ text: '---' }]),
                             ],
                             margin: [0, 1, 0, 1],
                           },
@@ -2532,6 +2546,45 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                 },
                 layout: singleCellBoxLayout,
                 margin: [0, 0, 0, 0],
+              },
+            ]
+          : []),
+
+        // VERIFIED DIGITAL SIGNATURE BLOCK BELOW CHART/TABLE (RIGHT-ALIGNED, COMPACT)
+        ...(signatureImg && signatureImg.dataUrl
+          ? [
+              {
+                margin: [0, 5, 0, 0],
+                columns: [
+                  { width: '*', text: '' },
+                  {
+                    width: 'auto',
+                    stack: [
+                      {
+                        image: signatureImg.dataUrl,
+                        fit: [48, 19],
+                        alignment: 'center',
+                        margin: [0, 0, 0, 1.5],
+                      },
+                      {
+                        text: 'Do Tien Son, MD.',
+                        bold: true,
+                        fontSize: 6.5,
+                        color: '#1e293b',
+                        alignment: 'center',
+                        lineHeight: 1.05,
+                      },
+                      {
+                        text: `Hanoi ${verifiedTs}`,
+                        fontSize: 6,
+                        color: '#475569',
+                        alignment: 'center',
+                        characterSpacing: 0.35,
+                        lineHeight: 1.05,
+                      },
+                    ],
+                  },
+                ],
               },
             ]
           : []),

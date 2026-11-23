@@ -5,9 +5,9 @@ import { calculateKhamisRoche } from './data/khamisRoche';
 import { calculateRWT, RWTCoefficient } from './data/rwt';
 import { bpTable } from './bpTable';
 import { predictAdultHeightBxV3, validateCustomPopulation, BxPopulationMode } from './data/bonexpertV2';
-import { Copy, Info, ChevronDown, ChevronUp, ExternalLink, FileText, FileDown, Check } from 'lucide-react';
+import { Copy, Info, ChevronDown, ChevronUp, ExternalLink, FileText, FileDown, Check, PenTool, ShieldCheck, Lock } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { exportDocx, exportPdf, PahSummaryRow, ClinicalReportPayload } from './utils/exportMetrics';
+import { exportDocx, exportPdf, loadSignatureImage, formatVerifiedTimestamp, PahSummaryRow, ClinicalReportPayload } from './utils/exportMetrics';
 import { HeightPredictionChart } from './components/HeightPredictionChart';
 
 type PredictionMethod = 'tw1' | 'bp' | 'both' | 'rwt' | 'all';
@@ -466,7 +466,7 @@ export default function App() {
                   className="inline-flex items-baseline gap-1 font-normal text-slate-600 hover:opacity-80 transition-opacity"
                   title="zCore.io.vn"
                 >
-                  <span>{lang === 'en' ? 'by' : 'từ'}</span>
+                  <span className="text-[17px]">{lang === 'en' ? 'by' : 'từ'}</span>
                   <span className="inline-flex items-baseline tracking-[-0.03em]">
                     <span className="italic font-extrabold text-[#0071e3] mr-[0.03em]">z</span>
                     <span className="not-italic font-bold text-[#1d1d1f]">Core</span>
@@ -581,6 +581,11 @@ function MainApp() {
   const [isTeleconsultation, setIsTeleconsultation] = useState(false);
   const [hideCoefficients, setHideCoefficients] = useState(false);
   const [digitalSign, setDigitalSign] = useState(false);
+  const [signedTimestamp, setSignedTimestamp] = useState('');
+  const [showSignPassModal, setShowSignPassModal] = useState(false);
+  const [signPassInput, setSignPassInput] = useState('');
+  const [signPassError, setSignPassError] = useState(false);
+  const [croppedSigUrl, setCroppedSigUrl] = useState('');
 
   // BoneXpert AHP V3.0 (Beta) State
   const [bxV2Enabled, setBxV2Enabled] = useState(false);
@@ -599,6 +604,20 @@ function MainApp() {
   const [showSessionPrompt, setShowSessionPrompt] = useState(false);
   const [copied, setCopied] = useState(false);
   const isInitializing = useRef(true);
+
+  useEffect(() => {
+    let active = true;
+    if (digitalSign && !isTeleconsultation && !croppedSigUrl) {
+      loadSignatureImage().then((res) => {
+        if (active && res?.dataUrl) {
+          setCroppedSigUrl(res.dataUrl);
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [digitalSign, isTeleconsultation, croppedSigUrl]);
 
   useEffect(() => {
     try {
@@ -1164,6 +1183,7 @@ function MainApp() {
     setIsTeleconsultation(false);
     setHideCoefficients(false);
     setDigitalSign(false);
+    setSignedTimestamp('');
     setShowResetModal(false);
   };
 
@@ -1287,6 +1307,7 @@ function MainApp() {
         isTeleconsultation,
         hideCoefficients,
         digitalSign,
+        signedTimestamp,
         boneXpertPah,
       },
       summaryRows,
@@ -1402,7 +1423,7 @@ function MainApp() {
                   className="inline-flex items-baseline gap-1.5 font-normal text-slate-600 hover:opacity-80 transition-opacity"
                   title="zCore.io.vn"
                 >
-                  <span>{lang === 'en' ? 'by' : 'từ'}</span>
+                  <span className="text-lg md:text-2xl">{lang === 'en' ? 'by' : 'từ'}</span>
                   <span className="inline-flex items-baseline tracking-[-0.03em]">
                     <span className="italic font-extrabold text-[#0071e3] mr-[0.03em]">z</span>
                     <span className="not-italic font-bold text-[#1d1d1f]">Core</span>
@@ -1722,6 +1743,7 @@ function MainApp() {
                             setIsTeleconsultation(checked);
                             if (checked) {
                               setDigitalSign(false);
+                              setSignedTimestamp('');
                             }
                           }} 
                           className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4" 
@@ -1736,18 +1758,6 @@ function MainApp() {
                           className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4" 
                         />
                         <span className={theme.labelDark}>{t.hideCoefficients}</span>
-                      </label>
-                      <label className={`flex items-center gap-2 text-sm font-medium transition-opacity ${isTeleconsultation ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
-                        <input 
-                          type="checkbox" 
-                          checked={digitalSign && !isTeleconsultation} 
-                          disabled={isTeleconsultation}
-                          onChange={(e) => setDigitalSign(e.target.checked)} 
-                          className={`rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4 ${isTeleconsultation ? 'cursor-not-allowed' : ''}`} 
-                        />
-                        <span className={theme.labelDark}>
-                          {lang === 'vi' ? 'Kí số' : 'Digital Sign'}
-                        </span>
                       </label>
                     </div>
                   </div>
@@ -2382,10 +2392,10 @@ function MainApp() {
                         </div>
                       </div>
                     )}
-                    <div className={`grid grid-cols-2 ${!noBoneAge ? 'sm:grid-cols-4' : ''} gap-2.5 mt-4`}>
+                    <div className={`grid grid-cols-2 ${!noBoneAge ? 'sm:grid-cols-5' : 'sm:grid-cols-3'} gap-2.5 mt-4`}>
                       <button 
                         onClick={handleCopy}
-                        className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
+                        className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
                           copied
                             ? 'bg-emerald-700 text-white border-emerald-700'
                             : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50'
@@ -2399,7 +2409,7 @@ function MainApp() {
                         <>
                           <button 
                             onClick={handleExportDocx}
-                            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#1b365d] hover:bg-[#152a4a] border-[#1b365d] text-white active:scale-98"
+                            className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#1b365d] hover:bg-[#152a4a] border-[#1b365d] text-white active:scale-98"
                             title={lang === 'vi' ? 'Xuất báo cáo Word (.docx)' : 'Export Word (.docx)'}
                           >
                             <FileText size={16} />
@@ -2407,7 +2417,7 @@ function MainApp() {
                           </button>
                           <button 
                             onClick={handleExportPdf}
-                            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#2c4c7e] hover:bg-[#213a61] border-[#2c4c7e] text-white active:scale-98"
+                            className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#2c4c7e] hover:bg-[#213a61] border-[#2c4c7e] text-white active:scale-98"
                             title={lang === 'vi' ? 'Xuất báo cáo PDF chuẩn A4 (.pdf)' : 'Export A4 PDF (.pdf)'}
                           >
                             <FileDown size={16} />
@@ -2416,8 +2426,57 @@ function MainApp() {
                         </>
                       )}
                       <button
+                        type="button"
+                        disabled={isTeleconsultation}
+                        onClick={() => {
+                          if (digitalSign) {
+                            setDigitalSign(false);
+                            setSignedTimestamp('');
+                          } else {
+                            setSignPassInput('');
+                            setSignPassError(false);
+                            setShowSignPassModal(true);
+                          }
+                        }}
+                        className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
+                          isTeleconsultation
+                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                            : digitalSign
+                            ? 'bg-emerald-700 hover:bg-emerald-800 border-emerald-700 text-white'
+                            : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50'
+                        }`}
+                        title={
+                          isTeleconsultation
+                            ? lang === 'vi'
+                              ? 'Không khả dụng khi khám từ xa'
+                              : 'Unavailable for teleconsultation'
+                            : digitalSign
+                            ? lang === 'vi'
+                              ? 'Nhấn để hủy kí số'
+                              : 'Click to remove digital signature'
+                            : lang === 'vi'
+                            ? 'Xác thực mã để kí số'
+                            : 'Enter passcode to digitally sign'
+                        }
+                      >
+                        {digitalSign && !isTeleconsultation ? (
+                          <ShieldCheck size={16} />
+                        ) : (
+                          <PenTool size={15} />
+                        )}
+                        <span>
+                          {digitalSign && !isTeleconsultation
+                            ? lang === 'vi'
+                              ? 'Đã kí số'
+                              : 'Signed'
+                            : lang === 'vi'
+                            ? 'Kí số'
+                            : 'Digital Sign'}
+                        </span>
+                      </button>
+                      <button
                         onClick={() => setShowResetModal(true)}
-                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700 active:scale-98"
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700 active:scale-98"
                       >
                         <RefreshCw size={16} />
                         <span>{t.newSession}</span>
@@ -2614,6 +2673,29 @@ function MainApp() {
                   </div>
                 );
               })()}
+
+              {/* Compact Verified Digital Signature below Chart/Table */}
+              {digitalSign && !isTeleconsultation && (
+                <div className="w-full max-w-4xl mx-auto flex justify-end -mt-4 mb-2 pr-1">
+                  <div className="inline-flex flex-col items-center">
+                    {croppedSigUrl && (
+                      <img
+                        src={croppedSigUrl}
+                        alt="Digital Signature"
+                        className="h-6 w-auto object-contain select-none pointer-events-none"
+                      />
+                    )}
+                    <div className="text-center leading-tight mt-0.5 select-none">
+                      <div className="text-[10px] font-bold text-slate-700 tracking-wide">
+                        Do Tien Son, MD.
+                      </div>
+                      <div className="text-[9.5px] font-semibold text-slate-500 tracking-wider tabular-nums">
+                        Hanoi {signedTimestamp || formatVerifiedTimestamp()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </motion.div>
@@ -2636,18 +2718,6 @@ function MainApp() {
                 <Info size={14} /> {t.noteTitle} {showNote ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
             </div>
-            {digitalSign && !isTeleconsultation && (
-              <div className="flex justify-end items-center gap-2 pr-0 -mr-2 pb-1">
-                <span className="text-[11px] text-slate-400 italic">
-                  {lang === 'vi' ? 'Đã kí nháy:' : 'Initialed:'}
-                </span>
-                <img
-                  src="/assets/aistudio/IMG_8037_5c4ef58d.JPG"
-                  alt="Chữ kí nháy"
-                  className="h-8 w-auto object-contain mix-blend-multiply opacity-95 select-none pointer-events-none"
-                />
-              </div>
-            )}
             
             <div className="w-full">
               <AnimatePresence>
@@ -2707,12 +2777,12 @@ function MainApp() {
             </div>
 
             {/* zCore Typographic Logo at Bottom of App */}
-            <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-center">
+            <div className="mt-4 pt-4 border-t border-slate-200/70 flex items-center justify-center">
               <a
                 href="https://zcore.io.vn"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-baseline text-2xl tracking-[-0.03em] hover:opacity-80 transition-opacity select-none"
+                className="inline-flex items-baseline text-4xl md:text-[42px] tracking-[-0.03em] hover:opacity-80 transition-opacity select-none"
                 aria-label="zCore - zcore.io.vn"
                 title="zCore.io.vn"
               >
@@ -2757,6 +2827,87 @@ function MainApp() {
         cancelText={t.keepData}
         type="danger"
       />
+
+      {/* Digital Signature Passcode Modal */}
+      {showSignPassModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white rounded-lg shadow-xl border border-slate-200 max-w-sm w-full overflow-hidden"
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (signPassInput.trim() === '098414') {
+                  setDigitalSign(true);
+                  setSignedTimestamp(formatVerifiedTimestamp());
+                  setShowSignPassModal(false);
+                  setSignPassInput('');
+                  setSignPassError(false);
+                } else {
+                  setSignPassError(true);
+                }
+              }}
+              className="p-6 text-center"
+              autoComplete="off"
+            >
+              <div className="w-12 h-12 rounded-md flex items-center justify-center mx-auto mb-3.5 bg-slate-100 text-[#1b365d]">
+                <Lock size={24} />
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 mb-1.5">
+                {lang === 'vi' ? 'Xác thực kí số' : 'Digital Signature Passcode'}
+              </h3>
+              <p className="text-xs text-slate-600 mb-4">
+                {lang === 'vi'
+                  ? 'Nhập mã xác thực để áp dụng chữ kí số bác sĩ.'
+                  : 'Enter passcode to apply verified physician signature.'}
+              </p>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoFocus
+                autoComplete="off"
+                placeholder={lang === 'vi' ? 'Nhập mã kí số...' : 'Enter passcode...'}
+                value={signPassInput}
+                onChange={(e) => {
+                  setSignPassInput(e.target.value);
+                  if (signPassError) setSignPassError(false);
+                }}
+                className={`w-full px-3.5 py-2.5 rounded-md border bg-slate-50 focus:bg-white outline-none text-center text-base font-bold tracking-widest transition-colors ${
+                  signPassError
+                    ? 'border-red-500 text-red-700'
+                    : 'border-slate-300 focus:border-[#1b365d] text-slate-900'
+                }`}
+              />
+              {signPassError && (
+                <p className="text-xs font-semibold text-red-600 mt-2">
+                  {lang === 'vi' ? 'Mã xác thực không chính xác.' : 'Incorrect passcode.'}
+                </p>
+              )}
+              <div className="flex flex-col gap-2 mt-5">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-md font-bold text-white bg-[#1b365d] hover:bg-[#152a4a] transition-transform active:scale-98"
+                >
+                  {lang === 'vi' ? 'Xác nhận kí số' : 'Verify & Sign'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSignPassModal(false);
+                    setSignPassInput('');
+                    setSignPassError(false);
+                  }}
+                  className="w-full py-2.5 rounded-md font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition-transform active:scale-98"
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 }
