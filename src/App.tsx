@@ -2682,7 +2682,7 @@ function MainApp() {
                       <img
                         src={croppedSigUrl}
                         alt="Digital Signature"
-                        className="h-6 w-auto object-contain select-none pointer-events-none"
+                        className="h-5 w-auto object-contain select-none pointer-events-none"
                       />
                     )}
                     <div className="text-center leading-tight mt-0.5 select-none">

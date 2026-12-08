@@ -186,8 +186,10 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
     const img = new Image();
     img.onload = () => {
       try {
-        const targetW = 480;
-        const targetH = Math.round((targetW / img.width) * img.height);
+        const naturalW = img.naturalWidth || img.width;
+        const naturalH = img.naturalHeight || img.height;
+        const targetW = Math.min(naturalW, 800);
+        const targetH = Math.round((targetW / naturalW) * naturalH);
         const canvas = document.createElement('canvas');
         canvas.width = targetW;
         canvas.height = targetH;
@@ -197,7 +199,7 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
           return;
         }
         ctx.drawImage(img, 0, 0, targetW, targetH);
-        // Remove near-white background and find tight ink bounding box
+        // Remove near-white background while preserving existing PNG alpha, and find tight ink bounding box
         const imageData = ctx.getImageData(0, 0, targetW, targetH);
         const data = imageData.data;
         let minX = targetW;
@@ -208,6 +210,8 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
         for (let y = 0; y < targetH; y++) {
           for (let x = 0; x < targetW; x++) {
             const idx = (y * targetW + x) * 4;
+            const origAlpha = data[idx + 3];
+            if (origAlpha === 0) continue;
             const r = data[idx];
             const g = data[idx + 1];
             const b = data[idx + 2];
@@ -215,7 +219,7 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
             if (brightness > 235) {
               data[idx + 3] = 0;
             } else if (brightness > 200) {
-              data[idx + 3] = Math.round(((235 - brightness) / 35) * 255);
+              data[idx + 3] = Math.round((origAlpha * (235 - brightness)) / 35);
             }
             if (data[idx + 3] > 20) {
               if (x < minX) minX = x;
@@ -227,7 +231,7 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
         }
         ctx.putImageData(imageData, 0, 0);
 
-        // Crop tightly around the signature ink so it aligns flush to the right margin
+        // Crop tightly around the signature ink so it aligns cleanly with the verified code below
         const pad = 2;
         const cropX = Math.max(0, minX - pad);
         const cropY = Math.max(0, minY - pad);
@@ -262,7 +266,7 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
       }
     };
     img.onerror = () => resolve(null);
-    img.src = '/assets/aistudio/IMG_8037_5c4ef58d.JPG';
+    img.src = '/assets/aistudio/signature_207f5a6e.png';
   });
 }
 
@@ -1841,8 +1845,8 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                                   new ImageRun({
                                     data: signatureImg.uint8Array,
                                     transformation: {
-                                      width: 48,
-                                      height: Math.round((48 / signatureImg.width) * signatureImg.height),
+                                      width: 78,
+                                      height: Math.round((78 / signatureImg.width) * signatureImg.height),
                                     },
                                     type: 'png',
                                   }),
@@ -2562,7 +2566,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                     stack: [
                       {
                         image: signatureImg.dataUrl,
-                        fit: [48, 19],
+                        fit: [78, 18],
                         alignment: 'center',
                         margin: [0, 0, 0, 1.5],
                       },
