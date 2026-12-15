@@ -375,10 +375,99 @@ export interface SplashSignatureData {
   dataUrl: string;
   split1Pct: number;
   split2Pct: number;
+  wordDataUrls: [string, string, string];
+  sealDataUrl: string | null;
+}
+
+function loadTransparentSealImage(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const targetW = 480;
+        const targetH = Math.round((img.height / img.width) * targetW);
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const imageData = ctx.getImageData(0, 0, targetW, targetH);
+        const data = imageData.data;
+
+        let minX = targetW;
+        let minY = targetH;
+        let maxX = 0;
+        let maxY = 0;
+
+        // Cinnabar red seal paper removal: paper has high G & B (~242-248); red ink has low G & B
+        const inkFloor = 24;
+        const inkSolid = 115;
+        for (let y = 0; y < targetH; y++) {
+          for (let x = 0; x < targetW; x++) {
+            const idx = (y * targetW + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const inkStrength = (255 - g) * 0.6 + (255 - b) * 0.4;
+            if (inkStrength <= inkFloor) {
+              data[idx + 3] = 0;
+            } else if (inkStrength < inkSolid) {
+              const alphaF = (inkStrength - inkFloor) / (inkSolid - inkFloor);
+              data[idx] = Math.max(0, Math.min(255, Math.round((r - 248 * (1 - alphaF)) / alphaF)));
+              data[idx + 1] = Math.max(0, Math.min(255, Math.round((g - 248 * (1 - alphaF)) / alphaF)));
+              data[idx + 2] = Math.max(0, Math.min(255, Math.round((b - 246 * (1 - alphaF)) / alphaF)));
+              data[idx + 3] = Math.round(alphaF * 255);
+            } else {
+              data[idx + 3] = 255;
+            }
+            if (data[idx + 3] > 30) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        ctx.putImageData(imageData, 0, 0);
+
+        const pad = 4;
+        const cropX = Math.max(0, minX - pad);
+        const cropY = Math.max(0, minY - pad);
+        const cropW = maxX >= minX ? Math.min(targetW - cropX, maxX - minX + 1 + pad * 2) : targetW;
+        const cropH = maxY >= minY ? Math.min(targetH - cropY, maxY - minY + 1 + pad * 2) : targetH;
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = cropW;
+        outCanvas.height = cropH;
+        const outCtx = outCanvas.getContext('2d');
+        if (!outCtx) {
+          resolve(null);
+          return;
+        }
+        outCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+        resolve(outCanvas.toDataURL('image/png'));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = '/assets/aistudio/IMG_9195_ada1fc4d.png';
+  });
 }
 
 export async function loadSplashSignatureData(): Promise<SplashSignatureData | null> {
-  return new Promise((resolve) => {
+  const sealPromise = loadTransparentSealImage();
+
+  const sigPromise = new Promise<{
+    dataUrl: string;
+    split1Pct: number;
+    split2Pct: number;
+    wordDataUrls: [string, string, string];
+  } | null>((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
@@ -459,7 +548,7 @@ export async function loadSplashSignatureData(): Promise<SplashSignatureData | n
           colInk[x] = count;
         }
 
-        const findWordGapPct = (startFrac: number, endFrac: number, fallbackPct: number): number => {
+        const findWordGapX = (startFrac: number, endFrac: number, fallbackFrac: number): number => {
           const sx = Math.max(0, Math.floor(cropW * startFrac));
           const ex = Math.min(cropW - 1, Math.floor(cropW * endFrac));
           let bestStart = -1;
@@ -493,21 +582,67 @@ export async function loadSplashSignatureData(): Promise<SplashSignatureData | n
           }
 
           if (bestLen > 0 && bestStart >= 0) {
-            return ((bestStart + bestLen / 2) / cropW) * 100;
+            return Math.round(bestStart + bestLen / 2);
           }
           if (minColX >= 0) {
-            return (minColX / cropW) * 100;
+            return minColX;
           }
-          return fallbackPct;
+          return Math.round(cropW * fallbackFrac);
         };
 
-        const split1Pct = findWordGapPct(0.22, 0.42, 29.5);
-        const split2Pct = findWordGapPct(0.58, 0.78, 67.5);
+        const split1X = findWordGapX(0.22, 0.42, 0.295);
+        const split2X = findWordGapX(0.58, 0.78, 0.675);
+        const split1Pct = (split1X / cropW) * 100;
+        const split2Pct = (split2X / cropW) * 100;
+
+        // Measure tight bounding boxes for each of the 3 words ("Đỗ", "Tiến", "Sơn")
+        const ranges: Array<[number, number]> = [
+          [0, split1X],
+          [split1X, split2X],
+          [split2X, cropW],
+        ];
+        const wordBoxes = ranges.map(([rx0, rx1]) => {
+          let wMinX = rx1;
+          let wMaxX = rx0;
+          let wMinY = cropH;
+          let wMaxY = 0;
+          for (let y = 0; y < cropH; y++) {
+            for (let x = rx0; x < rx1; x++) {
+              if (cropData[(y * cropW + x) * 4 + 3] > 25) {
+                if (x < wMinX) wMinX = x;
+                if (x > wMaxX) wMaxX = x;
+                if (y < wMinY) wMinY = y;
+                if (y > wMaxY) wMaxY = y;
+              }
+            }
+          }
+          const wPad = 4;
+          const bx = Math.max(rx0, wMinX - wPad);
+          const by = Math.max(0, wMinY - wPad);
+          const bw = wMaxX >= wMinX ? Math.min(rx1 - bx, wMaxX - bx + 1 + wPad) : Math.max(1, rx1 - rx0);
+          const bh = wMaxY >= wMinY ? Math.min(cropH - by, wMaxY - by + 1 + wPad) : cropH;
+          return { bx, by, bw, bh };
+        });
+
+        // Center each word inside a uniform maxWordW canvas so vertical mobile calligraphy keeps identical brush weight
+        const maxWordW = Math.max(...wordBoxes.map((b) => b.bw), 1);
+        const wordDataUrls = wordBoxes.map(({ bx, by, bw, bh }) => {
+          const wc = document.createElement('canvas');
+          wc.width = maxWordW;
+          wc.height = bh;
+          const wCtx = wc.getContext('2d');
+          if (wCtx) {
+            const offsetX = Math.round((maxWordW - bw) / 2);
+            wCtx.drawImage(croppedCanvas, bx, by, bw, bh, offsetX, 0, bw, bh);
+          }
+          return wc.toDataURL('image/png');
+        }) as [string, string, string];
 
         resolve({
           dataUrl: croppedCanvas.toDataURL('image/png'),
           split1Pct,
           split2Pct,
+          wordDataUrls,
         });
       } catch {
         resolve(null);
@@ -516,6 +651,13 @@ export async function loadSplashSignatureData(): Promise<SplashSignatureData | n
     img.onerror = () => resolve(null);
     img.src = '/assets/aistudio/IMG_9196_9d3d1d8b.jpeg';
   });
+
+  const [sig, sealDataUrl] = await Promise.all([sigPromise, sealPromise]);
+  if (!sig) return null;
+  return {
+    ...sig,
+    sealDataUrl,
+  };
 }
 
 export async function loadTeleconsultStampImage(): Promise<ForestPlotRenderResult | null> {

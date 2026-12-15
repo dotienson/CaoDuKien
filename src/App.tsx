@@ -230,13 +230,13 @@ export default function App() {
   const t = translations[lang];
   const isLoggedIn = Boolean(sessionSig);
 
-  // Load background-removed signature & word boundaries, then auto-dismiss splash gracefully
+  // Load background-removed signature, vertical word slices & red seal, then auto-dismiss gracefully
   useEffect(() => {
     let active = true;
     let dismissTimer: ReturnType<typeof setTimeout> | undefined;
     const safetyTimer = setTimeout(() => {
       if (active) setShowSplash(false);
-    }, 5200);
+    }, 7000);
 
     loadSplashSignatureData().then((data) => {
       if (!active) return;
@@ -244,11 +244,11 @@ export default function App() {
         setSplashSig(data);
         dismissTimer = setTimeout(() => {
           if (active) setShowSplash(false);
-        }, 3650);
+        }, 5250);
       } else {
         dismissTimer = setTimeout(() => {
           if (active) setShowSplash(false);
-        }, 2200);
+        }, 2400);
       }
     });
 
@@ -528,85 +528,146 @@ export default function App() {
           key="signature-splash"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.65, ease: 'easeInOut' }}
+          transition={{ duration: 0.75, ease: 'easeInOut' }}
           onClick={() => setShowSplash(false)}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-white select-none cursor-pointer px-8"
         >
           {splashSig && (
-            <div className="relative w-full max-w-[320px] sm:max-w-[390px] md:max-w-[440px]">
-              {/* Invisible layout spacer to lock exact aspect ratio */}
-              <img
-                src={splashSig.dataUrl}
-                alt=""
-                aria-hidden="true"
-                className="w-full h-auto block opacity-0 pointer-events-none"
-              />
-              {/* 1. "Đỗ" */}
-              <motion.img
-                src={splashSig.dataUrl}
-                alt="Đỗ Tiến Sơn"
-                initial={{
-                  clipPath: 'inset(0% 100% 0% 0%)',
-                  opacity: 0.15,
-                  y: 4,
-                }}
-                animate={{
-                  clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% 0%)`,
-                  opacity: 1,
-                  y: 0,
-                }}
-                transition={{
-                  delay: 0.25,
-                  duration: 0.85,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-              />
-              {/* 2. "Tiến" */}
-              <motion.img
-                src={splashSig.dataUrl}
-                alt=""
-                aria-hidden="true"
-                initial={{
-                  clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
-                  opacity: 0.15,
-                  y: 4,
-                }}
-                animate={{
-                  clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
-                  opacity: 1,
-                  y: 0,
-                }}
-                transition={{
-                  delay: 1.15,
-                  duration: 0.85,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-              />
-              {/* 3. "Sơn" */}
-              <motion.img
-                src={splashSig.dataUrl}
-                alt=""
-                aria-hidden="true"
-                initial={{
-                  clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
-                  opacity: 0.15,
-                  y: 4,
-                }}
-                animate={{
-                  clipPath: `inset(0% 0% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
-                  opacity: 1,
-                  y: 0,
-                }}
-                transition={{
-                  delay: 2.05,
-                  duration: 0.85,
-                  ease: [0.22, 1, 0.36, 1],
-                }}
-                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
-              />
-            </div>
+            <>
+              {/* Desktop: Horizontal calligraphy (Đỗ Tiến Sơn + Ấn) */}
+              <div className="hidden md:flex items-end justify-center gap-5 lg:gap-6">
+                <div className="relative w-[420px] lg:w-[490px]">
+                  <img
+                    src={splashSig.dataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="w-full h-auto block opacity-0 pointer-events-none"
+                  />
+                  {/* 1. "Đỗ" */}
+                  <motion.img
+                    src={splashSig.dataUrl}
+                    alt="Đỗ Tiến Sơn"
+                    initial={{
+                      clipPath: 'inset(0% 100% 0% 0%)',
+                      opacity: 0.1,
+                      y: 4,
+                    }}
+                    animate={{
+                      clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% 0%)`,
+                      opacity: 1,
+                      y: 0,
+                    }}
+                    transition={{
+                      delay: 0.3,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                  />
+                  {/* 2. "Tiến" */}
+                  <motion.img
+                    src={splashSig.dataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    initial={{
+                      clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
+                      opacity: 0.1,
+                      y: 4,
+                    }}
+                    animate={{
+                      clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
+                      opacity: 1,
+                      y: 0,
+                    }}
+                    transition={{
+                      delay: 1.45,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                  />
+                  {/* 3. "Sơn" */}
+                  <motion.img
+                    src={splashSig.dataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    initial={{
+                      clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
+                      opacity: 0.1,
+                      y: 4,
+                    }}
+                    animate={{
+                      clipPath: `inset(0% 0% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
+                      opacity: 1,
+                      y: 0,
+                    }}
+                    transition={{
+                      delay: 2.6,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                  />
+                </div>
+                {/* Red Seal (Ấn) — appears together with "Sơn" */}
+                {splashSig.sealDataUrl && (
+                  <motion.img
+                    src={splashSig.sealDataUrl}
+                    alt="Ấn"
+                    initial={{ opacity: 0, scale: 1.12, rotate: -3 }}
+                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                    transition={{
+                      delay: 2.6,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="w-[56px] h-[56px] lg:w-[64px] lg:h-[64px] mb-1 shrink-0 object-contain pointer-events-none"
+                  />
+                )}
+              </div>
+
+              {/* Mobile: Vertical calligraphy scroll (Thư pháp dọc: Đỗ ↓ Tiến ↓ Sơn ↓ Ấn) */}
+              <div className="flex md:hidden flex-col items-center justify-center gap-5">
+                {[0, 1, 2].map((idx) => (
+                  <motion.img
+                    key={idx}
+                    src={splashSig.wordDataUrls[idx]}
+                    alt={idx === 0 ? 'Đỗ' : idx === 1 ? 'Tiến' : 'Sơn'}
+                    initial={{
+                      clipPath: 'inset(0% 100% 0% 0%)',
+                      opacity: 0.1,
+                      y: -5,
+                    }}
+                    animate={{
+                      clipPath: 'inset(0% 0% 0% 0%)',
+                      opacity: 1,
+                      y: 0,
+                    }}
+                    transition={{
+                      delay: idx === 0 ? 0.3 : idx === 1 ? 1.45 : 2.6,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="w-[155px] sm:w-[175px] h-auto object-contain pointer-events-none"
+                  />
+                ))}
+                {/* Red Seal (Ấn) — appears together with "Sơn" */}
+                {splashSig.sealDataUrl && (
+                  <motion.img
+                    src={splashSig.sealDataUrl}
+                    alt="Ấn"
+                    initial={{ opacity: 0, scale: 1.12, rotate: -3 }}
+                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                    transition={{
+                      delay: 2.6,
+                      duration: 1.05,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="w-[54px] h-[54px] sm:w-[60px] sm:h-[60px] mt-2 object-contain pointer-events-none"
+                  />
+                )}
+              </div>
+            </>
           )}
         </motion.div>
       )}
