@@ -12,7 +12,7 @@ import { HeightPredictionChart } from './components/HeightPredictionChart';
 
 type PredictionMethod = 'tw1' | 'bp' | 'both' | 'rwt' | 'all';
 
-const DateInput = ({ value, onChange, label, className = '' }: { value: string, onChange: (val: string) => void, label: string, className?: string }) => {
+const DateInput = ({ value, onChange, label, className = '', labelClassName = 'text-[#1b365d] font-bold' }: { value: string, onChange: (val: string) => void, label: string, className?: string, labelClassName?: string }) => {
   const [dd, setDd] = useState('');
   const [mm, setMm] = useState('');
   const [yyyy, setYyyy] = useState('');
@@ -116,7 +116,7 @@ const DateInput = ({ value, onChange, label, className = '' }: { value: string, 
 
   return (
     <div>
-      <label className="block text-sm text-[#1b365d] font-bold mb-1.5">{label}</label>
+      <label className={`block text-sm mb-1.5 transition-colors ${labelClassName}`}>{label}</label>
       <div className="flex gap-2">
         <input inputMode="numeric" pattern="[0-9]*" ref={ddRef} value={dd} onChange={handleDdChange} onBlur={handleBlur('dd')} onWheel={(e) => e.currentTarget.blur()} placeholder="DD" className={`w-14 md:w-16 px-2 py-1.5 rounded-md border bg-white outline-none text-center transition-all ${className}`} />
         <input inputMode="numeric" pattern="[0-9]*" ref={mmRef} value={mm} onChange={handleMmChange} onBlur={handleBlur('mm')} onWheel={(e) => e.currentTarget.blur()} placeholder="MM" className={`w-14 md:w-16 px-2 py-1.5 rounded-md border bg-white outline-none text-center transition-all ${className}`} />
@@ -836,7 +836,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
     tw1: boolean;
     bp: boolean;
     rwt: boolean;
-  }>({ tw1: true, bp: true, rwt: true });
+  }>({ tw1: false, bp: true, rwt: true });
   const [boneXpertPah, setBoneXpertPah] = useState('');
   const [boneXpertError, setBoneXpertError] = useState('');
   const [aphv, setAphv] = useState('');
@@ -982,7 +982,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
     setBoneAge('');
     setNoBoneAge(false);
     setXrayDate(nowDate);
-    setSelectedMethods({ tw1: true, bp: true, rwt: true });
+    setSelectedMethods({ tw1: false, bp: true, rwt: true });
     setBoneXpertPah('');
     setBoneXpertError('');
     setAphv('');
@@ -1100,7 +1100,9 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
   const useBp = selectedMethods.bp && availableMethods.bp;
   const useRwt = selectedMethods.rwt && availableMethods.rwt;
   const effectivePreferredMethod: 'tm2012' | 'bp' | 'tw1' | 'rwt' =
-    !bxV2Enabled && preferredMethod === 'tm2012' ? 'bp' : preferredMethod;
+    (!bxV2Enabled && preferredMethod === 'tm2012') || (!useTw1 && preferredMethod === 'tw1')
+      ? 'bp'
+      : preferredMethod;
 
   useEffect(() => {
     if (noBoneAge) {
@@ -1126,8 +1128,8 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
     if (!isMenarcheValid) {
       requireMenarcheError = true;
     } else {
-      // TW1 Calculation
-      if (availableMethods.tw1) {
+      // TW1 Calculation (only when explicitly enabled by user)
+      if (useTw1) {
         usedCoeffs = getCoefficients(gender, chronAge, menarche);
         if (usedCoeffs) {
           pahResult = calculatePAH(usedCoeffs, Number(numCurrentHeight), chronAge, effectiveBoneAge);
@@ -1452,7 +1454,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
     setNoBoneAge(false);
     setXrayDate(nowDate);
     setDoctor('Đỗ Tiến Sơn');
-    setSelectedMethods({ tw1: true, bp: true, rwt: true });
+    setSelectedMethods({ tw1: false, bp: true, rwt: true });
     setWeight('');
     setRecumbentLength('');
     setMenarche('none');
@@ -1626,19 +1628,39 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
     exportPdf(buildReportPayload());
   };
 
-  const themeColor = 'slate';
-  const bgGradient = gender === 'girl' ? 'from-[#fff0f5] via-[#fff5f8] to-[#ffe4ee]' : 'from-slate-200 via-slate-100 to-[#d9e2ec]';
-  const primaryColor = 'text-[#1b365d]';
-  const primaryBg = 'bg-[#1b365d]';
-  const primaryHover = 'hover:bg-[#152a4a]';
-  const ringColor = 'focus:ring-[#1b365d]/30';
+  const isGirl = gender === 'girl';
+  const bgGradient = isGirl
+    ? 'from-[#fff0f5] via-[#fff5f8] to-[#ffe4ee]'
+    : 'from-slate-200 via-slate-100 to-[#d9e2ec]';
+  const primaryColor = isGirl ? 'text-[#9d174d]' : 'text-[#1b365d]';
+  const primaryBg = isGirl ? 'bg-[#be185d]' : 'bg-[#1b365d]';
+  const primaryHover = isGirl ? 'hover:bg-[#9d174d]' : 'hover:bg-[#152a4a]';
+  const primaryBorder = isGirl ? 'border-[#be185d]' : 'border-[#1b365d]';
 
   const theme = {
-    cardBg: 'bg-[#f4f6f9]/90',
-    cardBorder: 'border-slate-300',
-    inputBorder: 'border-slate-300 focus:border-[#1b365d] focus:ring-1 focus:ring-[#1b365d]/20',
-    labelDark: 'text-[#1b365d] font-bold',
-    labelMedium: 'text-[#2c4c7e] font-semibold',
+    mainBorder: isGirl ? 'border-pink-200/90' : 'border-slate-300/90',
+    dividerBorder: isGirl ? 'border-pink-100' : 'border-slate-200',
+    cardBg: isGirl ? 'bg-[#fff5f8]/90' : 'bg-[#f4f6f9]/90',
+    cardBorder: isGirl ? 'border-pink-200' : 'border-slate-300',
+    inputBorder: isGirl
+      ? 'border-pink-200 focus:border-[#be185d] focus:ring-1 focus:ring-[#be185d]/20'
+      : 'border-slate-300 focus:border-[#1b365d] focus:ring-1 focus:ring-[#1b365d]/20',
+    labelDark: isGirl ? 'text-[#9d174d] font-bold' : 'text-[#1b365d] font-bold',
+    labelMedium: isGirl ? 'text-[#be185d] font-semibold' : 'text-[#2c4c7e] font-semibold',
+    checkboxAccent: isGirl ? 'accent-[#be185d]' : 'accent-[#1b365d]',
+    inactiveBtn: isGirl
+      ? 'bg-white text-slate-700 border-pink-200 hover:bg-pink-50'
+      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100',
+    outlineBtn: isGirl
+      ? 'bg-white hover:bg-pink-50 border-pink-200 text-[#9d174d] hover:border-[#be185d]/50'
+      : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50',
+    secondaryBtn: isGirl
+      ? 'bg-[#db2777] hover:bg-[#be185d] border-[#db2777] text-white'
+      : 'bg-[#2c4c7e] hover:bg-[#213a61] border-[#2c4c7e] text-white',
+    modalIconBg: isGirl ? 'bg-pink-50 text-[#9d174d]' : 'bg-slate-100 text-[#1b365d]',
+    modalInputFocus: isGirl
+      ? 'border-pink-200 focus:border-[#be185d] text-slate-900'
+      : 'border-slate-300 focus:border-[#1b365d] text-slate-900',
   };
 
   // Chart Logic
@@ -1683,13 +1705,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
           </button>
           <button 
             onClick={() => setLang('vi')}
-            className={`px-2.5 py-1 rounded text-xs font-bold transition-colors border ${lang === 'vi' ? primaryBg + ' text-white border-[#1b365d]' : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}`}
+            className={`px-2.5 py-1 rounded text-xs font-bold transition-colors border ${lang === 'vi' ? `${primaryBg} text-white ${primaryBorder}` : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}`}
           >
             VI
           </button>
           <button 
             onClick={() => setLang('en')}
-            className={`px-2.5 py-1 rounded text-xs font-bold transition-colors border ${lang === 'en' ? primaryBg + ' text-white border-[#1b365d]' : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}`}
+            className={`px-2.5 py-1 rounded text-xs font-bold transition-colors border ${lang === 'en' ? `${primaryBg} text-white ${primaryBorder}` : 'bg-white/80 text-slate-700 border-slate-300/80 hover:bg-white'}`}
           >
             EN
           </button>
@@ -1712,10 +1734,10 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
         </div>
 
         {/* Main Content to Export */}
-        <div className="bg-white/95 backdrop-blur-xl rounded-lg shadow-lg border border-slate-300/90 p-4 md:px-8 md:py-6 relative">
+        <div className={`bg-white/95 backdrop-blur-xl rounded-lg shadow-lg border ${theme.mainBorder} p-4 md:px-8 md:py-6 relative transition-colors`}>
           
           {/* Header */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4 border-b border-slate-200 pb-4">
+          <div className={`grid grid-cols-1 md:grid-cols-12 gap-4 mb-4 border-b ${theme.dividerBorder} pb-4`}>
             <div className="md:col-span-7 text-center md:text-left flex flex-col justify-center">
               <h1 className={`tracking-tight ${primaryColor} leading-tight text-3xl md:text-4xl`}>
                 <span className="font-extrabold">
@@ -1769,13 +1791,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                 <div className="flex gap-2">
                   <button 
                     onClick={() => handleGenderChange('boy')}
-                    className={`flex-1 py-2 rounded-md font-semibold transition-all border ${gender === 'boy' ? primaryBg + ' text-white border-[#1b365d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                    className={`flex-1 py-2 rounded-md font-semibold transition-all border ${gender === 'boy' ? 'bg-[#1b365d] text-white border-[#1b365d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-[#1b365d]'}`}
                   >
                     {t.boy}
                   </button>
                   <button 
                     onClick={() => handleGenderChange('girl')}
-                    className={`flex-1 py-2 rounded-md font-semibold transition-all border ${gender === 'girl' ? primaryBg + ' text-white border-[#1b365d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                    className={`flex-1 py-2 rounded-md font-semibold transition-all border ${gender === 'girl' ? 'bg-[#be185d] text-white border-[#be185d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-pink-50 hover:text-[#9d174d] hover:border-pink-300'}`}
                   >
                     {t.girl}
                   </button>
@@ -1786,13 +1808,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                 <div className={`flex gap-2 mb-4 border-b ${theme.cardBorder} pb-2`}>
                   <button 
                     onClick={() => setAgeMode('manual')}
-                    className={`text-sm font-semibold px-3 py-1.5 rounded transition-colors border ${ageMode === 'manual' ? primaryBg + ' text-white border-[#1b365d] shadow-2xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}
+                    className={`text-sm font-semibold px-3 py-1.5 rounded transition-colors border ${ageMode === 'manual' ? `${primaryBg} text-white ${primaryBorder} shadow-2xs` : theme.inactiveBtn}`}
                   >
                     {t.manualInput}
                   </button>
                   <button 
                     onClick={() => setAgeMode('dob')}
-                    className={`text-sm font-semibold px-3 py-1.5 rounded transition-colors border ${ageMode === 'dob' ? primaryBg + ' text-white border-[#1b365d] shadow-2xs' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}`}
+                    className={`text-sm font-semibold px-3 py-1.5 rounded transition-colors border ${ageMode === 'dob' ? `${primaryBg} text-white ${primaryBorder} shadow-2xs` : theme.inactiveBtn}`}
                   >
                     {t.calcByDob}
                   </button>
@@ -1800,8 +1822,8 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
 
                 {ageMode === 'dob' ? (
                   <div className="space-y-4">
-                    <DateInput label={t.dob} value={dob} onChange={setDob} className={theme.inputBorder} />
-                    <DateInput label={t.examDate} value={examDate} onChange={setExamDate} className={theme.inputBorder} />
+                    <DateInput label={t.dob} value={dob} onChange={setDob} className={theme.inputBorder} labelClassName={theme.labelDark} />
+                    <DateInput label={t.examDate} value={examDate} onChange={setExamDate} className={theme.inputBorder} labelClassName={theme.labelDark} />
                     <div className="pt-2 flex items-center gap-2">
                        <span className={`text-sm ${theme.labelDark}`}>{t.currentAge}: </span>
                        <span className={`text-sm font-bold ${theme.labelDark} bg-white px-2 py-1 rounded border ${theme.cardBorder}`}>{ageYears !== '' ? `${ageYears} ${t.years} ${ageMonths} ${t.months}` : '--'}</span>
@@ -1856,14 +1878,14 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                       <button 
                         type="button"
                         onClick={() => setMenarche('pre')}
-                        className={`flex-1 py-2 text-sm rounded-md font-semibold transition-all border ${menarche === 'pre' ? primaryBg + ' text-white border-[#1b365d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                        className={`flex-1 py-2 text-sm rounded-md font-semibold transition-all border ${menarche === 'pre' ? `${primaryBg} text-white ${primaryBorder} shadow-xs` : theme.inactiveBtn}`}
                       >
                         {t.noMenarche}
                       </button>
                       <button 
                         type="button"
                         onClick={() => setMenarche('post')}
-                        className={`flex-1 py-2 text-sm rounded-md font-semibold transition-all border ${menarche === 'post' ? primaryBg + ' text-white border-[#1b365d] shadow-xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                        className={`flex-1 py-2 text-sm rounded-md font-semibold transition-all border ${menarche === 'post' ? `${primaryBg} text-white ${primaryBorder} shadow-xs` : theme.inactiveBtn}`}
                       >
                         {t.hasMenarche}
                       </button>
@@ -1924,7 +1946,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                         setSelectedMethods((prev) => ({ ...prev, rwt: true }));
                       }
                     }}
-                    className={`min-w-0 flex-1 max-w-[195px] px-2 py-1.5 rounded border bg-white font-bold text-[13px] text-[#1b365d] outline-none transition-all shadow-2xs cursor-pointer truncate ${theme.inputBorder}`}
+                    className={`min-w-0 flex-1 max-w-[195px] px-2 py-1.5 rounded border bg-white font-bold text-[13px] ${primaryColor} outline-none transition-all shadow-2xs cursor-pointer truncate ${theme.inputBorder}`}
                   >
                     <option value="tm2012">Thodberg-Martin</option>
                     <option value="bp">Bayley-Pinneau</option>
@@ -1976,13 +1998,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                     
                     {canUseNoBoneAge && (
                       <div className="flex items-center gap-2">
-                        <input type="checkbox" id="noBoneAge" checked={noBoneAge} onChange={(e) => setNoBoneAge(e.target.checked)} className="rounded-xs border-slate-300 accent-[#1b365d]" />
+                        <input type="checkbox" id="noBoneAge" checked={noBoneAge} onChange={(e) => setNoBoneAge(e.target.checked)} className={`rounded-xs border-slate-300 ${theme.checkboxAccent}`} />
                         <label htmlFor="noBoneAge" className={`text-sm ${theme.labelDark}`}>{t.noBoneAge}</label>
                       </div>
                     )}
                     
                     <div>
-                      <DateInput label={t.xrayDate} value={xrayDate} onChange={setXrayDate} className={theme.inputBorder} />
+                      <DateInput label={t.xrayDate} value={xrayDate} onChange={setXrayDate} className={theme.inputBorder} labelClassName={theme.labelDark} />
                     </div>
                     <div>
                       <label className={`block text-sm ${theme.labelDark} mb-1.5`}>{t.predictionMethod}</label>
@@ -1993,7 +2015,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                               type="checkbox"
                               checked={selectedMethods.tw1}
                               onChange={(e) => setSelectedMethods(prev => ({ ...prev, tw1: e.target.checked }))}
-                              className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4"
+                              className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`}
                             />
                             <span>{t.methodTW1}</span>
                           </label>
@@ -2004,7 +2026,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                               type="checkbox"
                               checked={selectedMethods.bp}
                               onChange={(e) => setSelectedMethods(prev => ({ ...prev, bp: e.target.checked }))}
-                              className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4"
+                              className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`}
                             />
                             <span>{t.methodBP}</span>
                           </label>
@@ -2015,7 +2037,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                               type="checkbox"
                               checked={selectedMethods.rwt}
                               onChange={(e) => setSelectedMethods(prev => ({ ...prev, rwt: e.target.checked }))}
-                              className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4"
+                              className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`}
                             />
                             <span>{t.methodRWT}</span>
                           </label>
@@ -2030,7 +2052,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                                 setBxV2Enabled(checked);
                                 setPreferredMethod(checked ? 'tm2012' : 'bp');
                               }}
-                              className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4"
+                              className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`}
                             />
                             <span>Thodberg-Martin</span>
                           </label>
@@ -2038,7 +2060,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                       </div>
                     </div>
                     
-                    <div className="mt-4 pt-4 border-t border-slate-200 flex flex-wrap gap-6">
+                    <div className={`mt-4 pt-4 border-t ${theme.dividerBorder} flex flex-wrap gap-6`}>
                       <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
                         <input 
                           type="checkbox" 
@@ -2048,7 +2070,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                             setIsTeleconsultation(checked);
                             setHideCoefficients(checked);
                           }} 
-                          className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4" 
+                          className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`} 
                         />
                         <span className={theme.labelDark}>{t.teleconsultation}</span>
                       </label>
@@ -2057,7 +2079,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                           type="checkbox" 
                           checked={hideCoefficients} 
                           onChange={(e) => setHideCoefficients(e.target.checked)} 
-                          className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4" 
+                          className={`rounded-xs border-slate-300 ${theme.checkboxAccent} w-4 h-4`} 
                         />
                         <span className={theme.labelDark}>{t.hideCoefficients}</span>
                       </label>
@@ -2173,28 +2195,28 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                     <button
                       type="button"
                       onClick={() => setBxV2Pop('vietnam')}
-                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'vietnam' ? primaryBg + ' text-white border-[#1b365d] shadow-2xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'vietnam' ? `${primaryBg} text-white ${primaryBorder} shadow-2xs` : theme.inactiveBtn}`}
                     >
                       {lang === 'vi' ? 'Việt Nam' : 'Vietnam'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setBxV2Pop('caucasian')}
-                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'caucasian' ? primaryBg + ' text-white border-[#1b365d] shadow-2xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'caucasian' ? `${primaryBg} text-white ${primaryBorder} shadow-2xs` : theme.inactiveBtn}`}
                     >
                       {lang === 'vi' ? 'Trung Âu' : 'Central Europe'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setBxV2Pop('custom')}
-                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'custom' ? primaryBg + ' text-white border-[#1b365d] shadow-2xs' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'}`}
+                      className={`py-2 px-3 rounded-md text-xs font-semibold transition-all border ${bxV2Pop === 'custom' ? `${primaryBg} text-white ${primaryBorder} shadow-2xs` : theme.inactiveBtn}`}
                     >
                       {lang === 'vi' ? 'Tuỳ chỉnh' : 'Custom'}
                     </button>
                   </div>
 
                   {bxV2Pop === 'custom' && (
-                    <div className="mt-2.5 bg-white p-3 rounded-md border border-slate-300 space-y-2">
+                    <div className={`mt-2.5 bg-white p-3 rounded-md border ${theme.cardBorder} space-y-2`}>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -2239,19 +2261,19 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                 </div>
 
                 {/* Optional modifiers */}
-                <div className="bg-white/85 p-3.5 rounded-md border border-slate-300/90 space-y-2.5">
+                <div className={`bg-white/85 p-3.5 rounded-md border ${theme.cardBorder} space-y-2.5`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={bxV2UseParents}
                         onChange={(e) => setBxV2UseParents(e.target.checked)}
-                        className="rounded-xs accent-[#1b365d] w-3.5 h-3.5 shrink-0"
+                        className={`rounded-xs ${theme.checkboxAccent} w-3.5 h-3.5 shrink-0`}
                       />
                       <span>
                         {lang === 'vi'
-                          ? 'Hiệu chỉnh Tiềm năng Di truyền (Dịch chuyển Thế hệ = +1.0cm)'
-                          : 'Genetic Potential Adjustment (Secular Trend = +1.0cm)'}
+                          ? 'Hiệu chỉnh Thế hệ (+1 cm)'
+                          : 'Secular Trend Adjustment (+1 cm)'}
                       </span>
                     </label>
                     {bxV2Result && (
@@ -2700,18 +2722,18 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                         className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
                           copied
                             ? 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50'
+                            : theme.outlineBtn
                         }`}
                         title={t.copy}
                       >
-                        {copied ? <Check size={16} strokeWidth={2.5} /> : <Copy size={16} className="text-[#1b365d]" />}
+                        {copied ? <Check size={16} strokeWidth={2.5} /> : <Copy size={16} className={primaryColor} />}
                         <span>{copied ? (lang === 'vi' ? 'Đã sao chép' : 'Copied') : t.copy}</span>
                       </button>
                       {!noBoneAge && (
                         <>
                           <button 
                             onClick={handleExportDocx}
-                            className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#1b365d] hover:bg-[#152a4a] border-[#1b365d] text-white active:scale-98"
+                            className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm ${primaryBg} ${primaryHover} ${primaryBorder} text-white active:scale-98`}
                             title={lang === 'vi' ? 'Xuất báo cáo Word (.docx)' : 'Export Word (.docx)'}
                           >
                             <FileText size={16} />
@@ -2719,7 +2741,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                           </button>
                           <button 
                             onClick={handleExportPdf}
-                            className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm bg-[#2c4c7e] hover:bg-[#213a61] border-[#2c4c7e] text-white active:scale-98"
+                            className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm ${theme.secondaryBtn} active:scale-98`}
                             title={lang === 'vi' ? 'Xuất báo cáo PDF chuẩn A4 (.pdf)' : 'Export A4 PDF (.pdf)'}
                           >
                             <FileDown size={16} />
@@ -2742,7 +2764,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                         className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
                           digitalSign
                             ? 'bg-emerald-700 hover:bg-emerald-800 border-emerald-700 text-white'
-                            : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50'
+                            : theme.outlineBtn
                         }`}
                         title={
                           digitalSign
@@ -2829,8 +2851,8 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                 }
 
                 return (
-                  <div className="w-full max-w-4xl mx-auto bg-white border border-slate-300 rounded-xl p-5 md:p-7 shadow-xs mb-8">
-                    <div className="text-center font-extrabold text-base md:text-lg text-slate-900 uppercase tracking-wide mb-5">
+                  <div className={`w-full max-w-4xl mx-auto bg-white border ${theme.cardBorder} rounded-xl p-5 md:p-7 shadow-xs mb-8`}>
+                    <div className={`text-center font-extrabold text-base md:text-lg ${primaryColor} uppercase tracking-wide mb-5`}>
                       {lang === 'vi'
                         ? 'BIỂU ĐỒ CHIỀU CAO DỰ KIẾN'
                         : 'PREDICTED ADULT HEIGHT CHART'}
@@ -3119,6 +3141,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
         confirmText={t.keepData}
         cancelText={t.resetData}
         type="success"
+        confirmBgClass={`${primaryBg} ${primaryHover}`}
       />
 
       {/* Age/Gender Change Session Prompt */}
@@ -3157,10 +3180,10 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
               className="p-6 text-center"
               autoComplete="off"
             >
-              <div className="w-12 h-12 rounded-md flex items-center justify-center mx-auto mb-3.5 bg-slate-100 text-[#1b365d]">
+              <div className={`w-12 h-12 rounded-md flex items-center justify-center mx-auto mb-3.5 ${theme.modalIconBg}`}>
                 <Lock size={24} />
               </div>
-              <h3 className="text-lg font-bold text-slate-900 mb-1.5">
+              <h3 className={`text-lg font-bold ${primaryColor} mb-1.5`}>
                 {lang === 'vi' ? 'Xác thực kí số' : 'Digital Signature Passcode'}
               </h3>
               <p className="text-xs text-slate-600 mb-4">
@@ -3182,7 +3205,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                 className={`w-full px-3.5 py-2.5 rounded-md border bg-slate-50 focus:bg-white outline-none text-center text-base font-bold tracking-widest transition-colors ${
                   signPassError
                     ? 'border-red-500 text-red-700'
-                    : 'border-slate-300 focus:border-[#1b365d] text-slate-900'
+                    : theme.modalInputFocus
                 }`}
               />
               {signPassError && (
@@ -3193,7 +3216,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
               <div className="flex flex-col gap-2 mt-5">
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-md font-bold text-white bg-[#1b365d] hover:bg-[#152a4a] transition-transform active:scale-98"
+                  className={`w-full py-2.5 rounded-md font-bold text-white ${primaryBg} ${primaryHover} transition-transform active:scale-98`}
                 >
                   {lang === 'vi' ? 'Xác nhận kí số' : 'Verify & Sign'}
                 </button>
@@ -3238,7 +3261,7 @@ function RefreshCw({ size }: { size: number }) {
   );
 }
 
-function Modal({ show, onClose, onConfirm, title, description, confirmText, cancelText, type = 'danger' }: { 
+function Modal({ show, onClose, onConfirm, title, description, confirmText, cancelText, type = 'danger', confirmBgClass = 'bg-[#1b365d] hover:bg-[#152a4a]' }: { 
   show: boolean; 
   onClose: () => void; 
   onConfirm: () => void; 
@@ -3247,6 +3270,7 @@ function Modal({ show, onClose, onConfirm, title, description, confirmText, canc
   confirmText: string; 
   cancelText: string;
   type?: 'danger' | 'success';
+  confirmBgClass?: string;
 }) {
   if (!show) return null;
 
@@ -3266,7 +3290,7 @@ function Modal({ show, onClose, onConfirm, title, description, confirmText, canc
           <div className="flex flex-col gap-2 mt-6">
             <button
               onClick={onConfirm}
-              className={`w-full py-2.5 rounded-md font-bold text-white transition-transform active:scale-98 ${type === 'danger' ? 'bg-red-600 hover:bg-red-700' : 'bg-[#1b365d] hover:bg-[#152a4a]'}`}
+              className={`w-full py-2.5 rounded-md font-bold text-white transition-transform active:scale-98 ${type === 'danger' ? 'bg-red-600 hover:bg-red-700' : confirmBgClass}`}
             >
               {confirmText}
             </button>
