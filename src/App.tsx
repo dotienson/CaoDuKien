@@ -5,9 +5,9 @@ import { calculateKhamisRoche } from './data/khamisRoche';
 import { calculateRWT, RWTCoefficient } from './data/rwt';
 import { bpTable } from './bpTable';
 import { predictAdultHeightBxV3, validateCustomPopulation, BxPopulationMode } from './data/bonexpertV2';
-import { Copy, Info, ChevronDown, ChevronUp, ExternalLink, FileText, FileDown, Check, PenTool, ShieldCheck, Lock } from 'lucide-react';
+import { Copy, Info, ChevronDown, ChevronUp, ExternalLink, FileText, FileDown, Check, PenTool, ShieldCheck, Lock, LogOut } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { exportDocx, exportPdf, loadSignatureImage, formatVerifiedTimestamp, PahSummaryRow, ClinicalReportPayload } from './utils/exportMetrics';
+import { exportDocx, exportPdf, loadSignatureImage, loadSplashSignatureData, SplashSignatureData, formatVerifiedTimestamp, PahSummaryRow, ClinicalReportPayload } from './utils/exportMetrics';
 import { HeightPredictionChart } from './components/HeightPredictionChart';
 
 type PredictionMethod = 'tw1' | 'bp' | 'both' | 'rwt' | 'all';
@@ -127,7 +127,9 @@ const DateInput = ({ value, onChange, label, className = '' }: { value: string, 
 };
 
 const _AUTH_STORAGE_KEY = 'hexaPahAuth_v3';
+const _AUTH_REMEMBER_KEY = 'hexaPahAuth_remember_v3';
 const _SESSION_TTL_MS = 5 * 60 * 1000;
+const _REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const _U_DIGEST_HEX = [
   '3a79bd799dd0cbf2',
   '0665f4383f9c8989',
@@ -166,40 +168,60 @@ function _constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function _computeSessionSignature(expiresAt: number, nonce: string): Promise<string> {
+async function _computeSessionSignature(
+  expiresAt: number,
+  nonce: string,
+  remember = false
+): Promise<string> {
   const pepper = _decodeSalt(_PEPPER_CODES, 0x5a);
-  const payload = `${_U_DIGEST_HEX}::${_P_DIGEST_HEX}::${expiresAt}::${nonce}::${navigator.userAgent}::${pepper}`;
+  const payload = `${_U_DIGEST_HEX}::${_P_DIGEST_HEX}::${expiresAt}::${nonce}::${remember ? 'remember' : 'session'}::${navigator.userAgent}::${pepper}`;
   return _sha256Hex(payload);
 }
 
-async function _verifyStoredSession(): Promise<string | null> {
-  try {
-    const raw = sessionStorage.getItem(_AUTH_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (
-      !parsed ||
-      typeof parsed.expiresAt !== 'number' ||
-      typeof parsed.nonce !== 'string' ||
-      typeof parsed.sig !== 'string'
-    ) {
-      return null;
+async function _verifyStoredSession(): Promise<{ sig: string; remember: boolean } | null> {
+  const candidates: Array<{ raw: string | null; isRememberStorage: boolean }> = [
+    { raw: sessionStorage.getItem(_AUTH_STORAGE_KEY), isRememberStorage: false },
+    { raw: localStorage.getItem(_AUTH_REMEMBER_KEY), isRememberStorage: true },
+  ];
+
+  for (const { raw, isRememberStorage } of candidates) {
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (
+        !parsed ||
+        typeof parsed.expiresAt !== 'number' ||
+        typeof parsed.nonce !== 'string' ||
+        typeof parsed.sig !== 'string'
+      ) {
+        continue;
+      }
+      const remember = Boolean(parsed.remember && isRememberStorage);
+      const maxTtl = remember ? _REMEMBER_TTL_MS : _SESSION_TTL_MS;
+      if (parsed.expiresAt <= Date.now() || parsed.expiresAt > Date.now() + maxTtl + 10000) {
+        continue;
+      }
+      const expectedSig = await _computeSessionSignature(parsed.expiresAt, parsed.nonce, remember);
+      if (_constantTimeEqual(parsed.sig, expectedSig)) {
+        return { sig: parsed.sig, remember };
+      }
+    } catch {
+      continue;
     }
-    if (parsed.expiresAt <= Date.now() || parsed.expiresAt > Date.now() + _SESSION_TTL_MS + 10000) {
-      return null;
-    }
-    const expectedSig = await _computeSessionSignature(parsed.expiresAt, parsed.nonce);
-    return _constantTimeEqual(parsed.sig, expectedSig) ? parsed.sig : null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export default function App() {
   const [logoError, setLogoError] = useState(false);
   const [sessionSig, setSessionSig] = useState<string | null>(null);
+  const [isRememberedSession, setIsRememberedSession] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashSig, setSplashSig] = useState<SplashSignatureData | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [loginError, setLoginError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [failedAttempts, setFailedAttempts] = useState(0);
@@ -207,6 +229,35 @@ export default function App() {
   const [lang, setLang] = useState<'vi' | 'en'>('vi');
   const t = translations[lang];
   const isLoggedIn = Boolean(sessionSig);
+
+  // Load background-removed signature & word boundaries, then auto-dismiss splash gracefully
+  useEffect(() => {
+    let active = true;
+    let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+    const safetyTimer = setTimeout(() => {
+      if (active) setShowSplash(false);
+    }, 5200);
+
+    loadSplashSignatureData().then((data) => {
+      if (!active) return;
+      if (data) {
+        setSplashSig(data);
+        dismissTimer = setTimeout(() => {
+          if (active) setShowSplash(false);
+        }, 3650);
+      } else {
+        dismissTimer = setTimeout(() => {
+          if (active) setShowSplash(false);
+        }, 2200);
+      }
+    });
+
+    return () => {
+      active = false;
+      clearTimeout(safetyTimer);
+      if (dismissTimer) clearTimeout(dismissTimer);
+    };
+  }, []);
 
   // Global anti-copy, anti-right-click, and anti-inspect protection
   useEffect(() => {
@@ -291,9 +342,11 @@ export default function App() {
     localStorage.removeItem('hexaPahAuth');
 
     const checkSession = async () => {
-      const validSig = await _verifyStoredSession();
+      const valid = await _verifyStoredSession();
       if (mounted) {
-        setSessionSig(validSig);
+        setSessionSig(valid ? valid.sig : null);
+        setIsRememberedSession(Boolean(valid?.remember));
+        setAuthChecked(true);
       }
     };
 
@@ -310,30 +363,40 @@ export default function App() {
     };
   }, []);
 
-  // Auto-logout and refresh signed session expiry on user activity
+  // Auto-logout (non-remembered only) and refresh signed session expiry on user activity
   useEffect(() => {
     if (!sessionSig) return;
-    let timeoutId: ReturnType<typeof setTimeout>;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     const refreshSession = async () => {
       const currentValid = await _verifyStoredSession();
       if (!currentValid) {
         setSessionSig(null);
+        setIsRememberedSession(false);
         sessionStorage.removeItem(_AUTH_STORAGE_KEY);
+        localStorage.removeItem(_AUTH_REMEMBER_KEY);
         return;
       }
-      const raw = sessionStorage.getItem(_AUTH_STORAGE_KEY);
+      const storage = currentValid.remember ? localStorage : sessionStorage;
+      const key = currentValid.remember ? _AUTH_REMEMBER_KEY : _AUTH_STORAGE_KEY;
+      const ttl = currentValid.remember ? _REMEMBER_TTL_MS : _SESSION_TTL_MS;
+      const raw = storage.getItem(key);
       if (raw) {
         try {
           const parsed = JSON.parse(raw);
-          const newExpiresAt = Date.now() + _SESSION_TTL_MS;
-          const newSig = await _computeSessionSignature(newExpiresAt, parsed.nonce);
-          sessionStorage.setItem(
-            _AUTH_STORAGE_KEY,
+          const newExpiresAt = Date.now() + ttl;
+          const newSig = await _computeSessionSignature(
+            newExpiresAt,
+            parsed.nonce,
+            currentValid.remember
+          );
+          storage.setItem(
+            key,
             JSON.stringify({
               expiresAt: newExpiresAt,
               nonce: parsed.nonce,
               sig: newSig,
+              remember: currentValid.remember,
             })
           );
           setSessionSig(newSig);
@@ -344,9 +407,11 @@ export default function App() {
     };
 
     const resetTimer = () => {
-      clearTimeout(timeoutId);
+      if (isRememberedSession) return;
+      if (timeoutId) clearTimeout(timeoutId);
       timeoutId = setTimeout(() => {
         setSessionSig(null);
+        setIsRememberedSession(false);
         sessionStorage.removeItem(_AUTH_STORAGE_KEY);
       }, _SESSION_TTL_MS);
     };
@@ -363,14 +428,21 @@ export default function App() {
     window.addEventListener('scroll', handleActivity);
 
     return () => {
-      clearTimeout(timeoutId);
+      if (timeoutId) clearTimeout(timeoutId);
       clearInterval(refreshInterval);
       window.removeEventListener('mousemove', handleActivity);
       window.removeEventListener('keydown', handleActivity);
       window.removeEventListener('click', handleActivity);
       window.removeEventListener('scroll', handleActivity);
     };
-  }, [Boolean(sessionSig)]);
+  }, [Boolean(sessionSig), isRememberedSession]);
+
+  const handleLogout = () => {
+    sessionStorage.removeItem(_AUTH_STORAGE_KEY);
+    localStorage.removeItem(_AUTH_REMEMBER_KEY);
+    setSessionSig(null);
+    setIsRememberedSession(false);
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -408,20 +480,29 @@ export default function App() {
         const nonce = Array.from(randomBytes)
           .map((b) => b.toString(16).padStart(2, '0'))
           .join('');
-        const expiresAt = Date.now() + _SESSION_TTL_MS;
-        const sig = await _computeSessionSignature(expiresAt, nonce);
+        const ttl = rememberMe ? _REMEMBER_TTL_MS : _SESSION_TTL_MS;
+        const expiresAt = Date.now() + ttl;
+        const sig = await _computeSessionSignature(expiresAt, nonce, rememberMe);
 
-        sessionStorage.setItem(
-          _AUTH_STORAGE_KEY,
-          JSON.stringify({
-            expiresAt,
-            nonce,
-            sig,
-          })
-        );
+        const payloadStr = JSON.stringify({
+          expiresAt,
+          nonce,
+          sig,
+          remember: rememberMe,
+        });
+
+        if (rememberMe) {
+          localStorage.setItem(_AUTH_REMEMBER_KEY, payloadStr);
+          sessionStorage.removeItem(_AUTH_STORAGE_KEY);
+        } else {
+          sessionStorage.setItem(_AUTH_STORAGE_KEY, payloadStr);
+          localStorage.removeItem(_AUTH_REMEMBER_KEY);
+        }
+
         setFailedAttempts(0);
         setLoginError('');
         setPassword('');
+        setIsRememberedSession(rememberMe);
         setSessionSig(sig);
       } else {
         const nextAttempts = failedAttempts + 1;
@@ -440,12 +521,114 @@ export default function App() {
     }
   };
 
+  const splashOverlay = (
+    <AnimatePresence>
+      {showSplash && (
+        <motion.div
+          key="signature-splash"
+          initial={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.65, ease: 'easeInOut' }}
+          onClick={() => setShowSplash(false)}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-white select-none cursor-pointer px-8"
+        >
+          {splashSig && (
+            <div className="relative w-full max-w-[320px] sm:max-w-[390px] md:max-w-[440px]">
+              {/* Invisible layout spacer to lock exact aspect ratio */}
+              <img
+                src={splashSig.dataUrl}
+                alt=""
+                aria-hidden="true"
+                className="w-full h-auto block opacity-0 pointer-events-none"
+              />
+              {/* 1. "Đỗ" */}
+              <motion.img
+                src={splashSig.dataUrl}
+                alt="Đỗ Tiến Sơn"
+                initial={{
+                  clipPath: 'inset(0% 100% 0% 0%)',
+                  opacity: 0.15,
+                  y: 4,
+                }}
+                animate={{
+                  clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% 0%)`,
+                  opacity: 1,
+                  y: 0,
+                }}
+                transition={{
+                  delay: 0.25,
+                  duration: 0.85,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              />
+              {/* 2. "Tiến" */}
+              <motion.img
+                src={splashSig.dataUrl}
+                alt=""
+                aria-hidden="true"
+                initial={{
+                  clipPath: `inset(0% ${(100 - splashSig.split1Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
+                  opacity: 0.15,
+                  y: 4,
+                }}
+                animate={{
+                  clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split1Pct.toFixed(2)}%)`,
+                  opacity: 1,
+                  y: 0,
+                }}
+                transition={{
+                  delay: 1.15,
+                  duration: 0.85,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              />
+              {/* 3. "Sơn" */}
+              <motion.img
+                src={splashSig.dataUrl}
+                alt=""
+                aria-hidden="true"
+                initial={{
+                  clipPath: `inset(0% ${(100 - splashSig.split2Pct).toFixed(2)}% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
+                  opacity: 0.15,
+                  y: 4,
+                }}
+                animate={{
+                  clipPath: `inset(0% 0% 0% ${splashSig.split2Pct.toFixed(2)}%)`,
+                  opacity: 1,
+                  y: 0,
+                }}
+                transition={{
+                  delay: 2.05,
+                  duration: 0.85,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+              />
+            </div>
+          )}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-white">
+        {splashOverlay}
+      </div>
+    );
+  }
+
   if (!isLoggedIn) {
     return (
-      <div
-        onContextMenu={(e) => e.preventDefault()}
-        className="min-h-screen flex flex-col items-center justify-center bg-slate-100 font-sans select-none"
-      >
+      <>
+        {splashOverlay}
+        <div
+          onContextMenu={(e) => e.preventDefault()}
+          className="min-h-screen flex flex-col items-center justify-center bg-slate-100 font-sans select-none"
+        >
         <motion.div 
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -516,6 +699,18 @@ export default function App() {
                 />
               </div>
 
+              <div className="flex items-center justify-between pt-0.5">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded-xs border-slate-300 accent-[#1b365d] cursor-pointer"
+                  />
+                  <span>Ghi nhớ đăng nhập</span>
+                </label>
+              </div>
+
               {loginError && (
                 <p className="text-red-600 text-xs font-medium text-center pt-0.5">
                   {loginError}
@@ -532,14 +727,20 @@ export default function App() {
             </form>
           </div>
         </motion.div>
-      </div>
+        </div>
+      </>
     );
   }
 
-  return <MainApp />;
+  return (
+    <>
+      {splashOverlay}
+      <MainApp onLogout={handleLogout} />
+    </>
+  );
 }
 
-function MainApp() {
+function MainApp({ onLogout }: { onLogout: () => void }) {
   const [logoError, setLogoError] = useState(false);
   const [lang, setLang] = useState<Language>('vi');
   const t = translations[lang];
@@ -607,7 +808,7 @@ function MainApp() {
 
   useEffect(() => {
     let active = true;
-    if (digitalSign && !isTeleconsultation && !croppedSigUrl) {
+    if (digitalSign && !croppedSigUrl) {
       loadSignatureImage().then((res) => {
         if (active && res?.dataUrl) {
           setCroppedSigUrl(res.dataUrl);
@@ -617,7 +818,7 @@ function MainApp() {
     return () => {
       active = false;
     };
-  }, [digitalSign, isTeleconsultation, croppedSigUrl]);
+  }, [digitalSign, croppedSigUrl]);
 
   useEffect(() => {
     try {
@@ -706,6 +907,11 @@ function MainApp() {
   };
 
   const clearSessionMeasurements = () => {
+    const nowDate = new Date().toISOString().split('T')[0];
+    setName('');
+    setDob('');
+    setExamDate(nowDate);
+    setAgeMonths('');
     setCurrentHeight('');
     setFatherHeight('');
     setMotherHeight('');
@@ -714,16 +920,30 @@ function MainApp() {
     setMenarche('none');
     setBoneAge('');
     setNoBoneAge(false);
+    setXrayDate(nowDate);
+    setSelectedMethods({ tw1: true, bp: true, rwt: true });
     setBoneXpertPah('');
     setBoneXpertError('');
     setAphv('');
     setBxV2Enabled(false);
     setPreferredMethod('bp');
+    setBxV2Pop('vietnam');
+    setCustomPopMale('168.1');
+    setCustomPopFemale('156.2');
+    setBxV2UseParents(true);
+    setBxV2UseBmi(true);
     setBxV2MenarcheHeight('');
     setIsTeleconsultation(false);
     setHideCoefficients(false);
+    setDigitalSign(false);
+    setSignedTimestamp('');
     setShowSessionPrompt(false);
     setShowRestoreModal(false);
+    try {
+      localStorage.removeItem('triPredictState');
+    } catch {
+      // ignore
+    }
   };
 
   // Auto calculate age
@@ -1156,11 +1376,12 @@ function MainApp() {
   }
 
   const handleReset = () => {
+    const nowDate = new Date().toISOString().split('T')[0];
     setName('');
-    setGender('boy');
+    setGender('girl');
     setAgeMode('manual');
     setDob('');
-    setExamDate(new Date().toISOString().split('T')[0]);
+    setExamDate(nowDate);
     setAgeYears('');
     setAgeMonths('');
     setCurrentHeight('');
@@ -1168,7 +1389,7 @@ function MainApp() {
     setMotherHeight('');
     setBoneAge('');
     setNoBoneAge(false);
-    setXrayDate(new Date().toISOString().split('T')[0]);
+    setXrayDate(nowDate);
     setDoctor('Đỗ Tiến Sơn');
     setSelectedMethods({ tw1: true, bp: true, rwt: true });
     setWeight('');
@@ -1179,12 +1400,27 @@ function MainApp() {
     setAphv('');
     setBxV2Enabled(false);
     setPreferredMethod('bp');
+    setBxV2Pop('vietnam');
+    setCustomPopMale('168.1');
+    setCustomPopFemale('156.2');
+    setBxV2UseParents(true);
+    setBxV2UseBmi(true);
     setBxV2MenarcheHeight('');
     setIsTeleconsultation(false);
     setHideCoefficients(false);
     setDigitalSign(false);
     setSignedTimestamp('');
+    setCopied(false);
+    setShowNote(false);
+    setShowLegend(false);
     setShowResetModal(false);
+    setShowRestoreModal(false);
+    setShowSessionPrompt(false);
+    try {
+      localStorage.removeItem('triPredictState');
+    } catch {
+      // ignore
+    }
   };
 
   const handleCopy = () => {
@@ -1404,6 +1640,14 @@ function MainApp() {
           >
             {t.useTW2}
           </a>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="p-1.5 bg-white/80 hover:bg-white rounded border border-slate-300/80 transition-colors text-slate-600 hover:text-red-600"
+            title={lang === 'vi' ? 'Đăng xuất' : 'Sign out'}
+          >
+            <LogOut size={16} />
+          </button>
         </div>
 
         {/* Main Content to Export */}
@@ -1741,10 +1985,7 @@ function MainApp() {
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setIsTeleconsultation(checked);
-                            if (checked) {
-                              setDigitalSign(false);
-                              setSignedTimestamp('');
-                            }
+                            setHideCoefficients(checked);
                           }} 
                           className="rounded-xs border-slate-300 accent-[#1b365d] w-4 h-4" 
                         />
@@ -2427,7 +2668,6 @@ function MainApp() {
                       )}
                       <button
                         type="button"
-                        disabled={isTeleconsultation}
                         onClick={() => {
                           if (digitalSign) {
                             setDigitalSign(false);
@@ -2439,18 +2679,12 @@ function MainApp() {
                           }
                         }}
                         className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-md transition-all shadow-2xs border font-bold text-sm active:scale-98 ${
-                          isTeleconsultation
-                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-                            : digitalSign
+                          digitalSign
                             ? 'bg-emerald-700 hover:bg-emerald-800 border-emerald-700 text-white'
                             : 'bg-white hover:bg-slate-50 border-slate-300 text-[#1b365d] hover:border-[#1b365d]/50'
                         }`}
                         title={
-                          isTeleconsultation
-                            ? lang === 'vi'
-                              ? 'Không khả dụng khi khám từ xa'
-                              : 'Unavailable for teleconsultation'
-                            : digitalSign
+                          digitalSign
                             ? lang === 'vi'
                               ? 'Nhấn để hủy kí số'
                               : 'Click to remove digital signature'
@@ -2459,13 +2693,13 @@ function MainApp() {
                             : 'Enter passcode to digitally sign'
                         }
                       >
-                        {digitalSign && !isTeleconsultation ? (
+                        {digitalSign ? (
                           <ShieldCheck size={16} />
                         ) : (
                           <PenTool size={15} />
                         )}
                         <span>
-                          {digitalSign && !isTeleconsultation
+                          {digitalSign
                             ? lang === 'vi'
                               ? 'Đã kí số'
                               : 'Signed'
@@ -2675,25 +2909,35 @@ function MainApp() {
               })()}
 
               {/* Compact Verified Digital Signature below Chart/Table */}
-              {digitalSign && !isTeleconsultation && (
+              {digitalSign && (
                 <div className="w-full max-w-4xl mx-auto flex justify-end -mt-4 mb-2 pr-1">
-                  <div className="inline-flex flex-col items-center">
-                    {croppedSigUrl && (
+                  {isTeleconsultation ? (
+                    croppedSigUrl && (
                       <img
                         src={croppedSigUrl}
                         alt="Digital Signature"
-                        className="h-5 w-auto object-contain select-none pointer-events-none"
+                        className="h-3.5 w-auto object-contain select-none pointer-events-none"
                       />
-                    )}
-                    <div className="text-center leading-tight mt-0.5 select-none">
-                      <div className="text-[10px] font-bold text-slate-700 tracking-wide">
-                        Do Tien Son, MD.
-                      </div>
-                      <div className="text-[9.5px] font-semibold text-slate-500 tracking-wider tabular-nums">
-                        Hanoi {signedTimestamp || formatVerifiedTimestamp()}
+                    )
+                  ) : (
+                    <div className="inline-flex flex-col items-center">
+                      {croppedSigUrl && (
+                        <img
+                          src={croppedSigUrl}
+                          alt="Digital Signature"
+                          className="h-5 w-auto object-contain select-none pointer-events-none"
+                        />
+                      )}
+                      <div className="text-center leading-tight mt-0.5 select-none">
+                        <div className="text-[10px] font-bold text-slate-700 tracking-wide">
+                          Do Tien Son, MD.
+                        </div>
+                        <div className="text-[9.5px] font-semibold text-slate-500 tracking-wider tabular-nums">
+                          Hanoi {signedTimestamp || formatVerifiedTimestamp()}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2807,7 +3051,7 @@ function MainApp() {
       {/* Restore Session Modal */}
       <Modal 
         show={showRestoreModal}
-        onClose={clearSessionMeasurements}
+        onClose={handleReset}
         onConfirm={() => setShowRestoreModal(false)}
         title={t.restoreSession}
         description={t.restoreSessionDesc}

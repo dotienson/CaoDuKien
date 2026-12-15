@@ -14,6 +14,9 @@ import {
   VerticalAlign,
   LineRuleType,
   ExternalHyperlink,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
+  VerticalPositionRelativeFrom,
 } from 'docx';
 import { saveAs } from 'file-saver';
 import pdfMake from 'pdfmake/build/pdfmake';
@@ -169,6 +172,7 @@ interface ForestPlotRenderResult {
   dataUrl: string;
   width: number;
   height: number;
+  canvas?: HTMLCanvasElement;
 }
 
 export function formatVerifiedTimestamp(date: Date = new Date()): string {
@@ -178,6 +182,103 @@ export function formatVerifiedTimestamp(date: Date = new Date()): string {
   const dd = date.getDate().toString().padStart(2, '0');
   const mo = (date.getMonth() + 1).toString().padStart(2, '0');
   return `${hh}${mm}${ss} ${dd}${mo}`;
+}
+
+interface FooterNoteLayout {
+  fontSizePt: number;
+  boldBody: boolean;
+  trackingPt: number;
+}
+
+async function fitFooterNoteLayout(opts: {
+  prefix: string;
+  body: string;
+  targetLines: number;
+  maxWidthPt: number;
+  ptStep: number;
+  minPt: number;
+  maxPt: number;
+  isTeleconsultation: boolean;
+  isEn: boolean;
+}): Promise<FooterNoteLayout> {
+  const fallback: FooterNoteLayout = {
+    fontSizePt: opts.isTeleconsultation ? 8.5 : opts.ptStep >= 0.5 ? 7.5 : 8.1,
+    boldBody: opts.isTeleconsultation || opts.isEn || opts.ptStep >= 0.5,
+    trackingPt: opts.isTeleconsultation ? (opts.ptStep >= 0.5 ? 0.05 : 0.15) : 0,
+  };
+
+  if (typeof document === 'undefined') return fallback;
+
+  try {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return fallback;
+
+    const ptToPx = 96 / 72;
+    const pxToPt = 72 / 96;
+    // Safety margin accounts for slight shaping/kerning variance between Canvas, pdfmake, and MS Word
+    const safeMaxPt = opts.maxWidthPt * 0.975;
+
+    const measureTokenPt = (text: string, fontSizePt: number, bold: boolean, trackingPt: number): number => {
+      const weight = bold ? '700' : '400';
+      ctx.font = `${weight} ${(fontSizePt * ptToPx).toFixed(3)}px "Nunito", sans-serif`;
+      const basePt = ctx.measureText(text).width * pxToPt;
+      return basePt + Math.max(0, text.length - 1) * trackingPt;
+    };
+
+    const prefixToken = opts.prefix.trim();
+    const bodyWords = opts.body.trim().split(/\s+/);
+
+    const simulateLines = (fontSizePt: number, boldBody: boolean, trackingPt: number): number[] => {
+      const spacePt = measureTokenPt(' ', fontSizePt, boldBody, 0) + trackingPt;
+      const lineWidths: number[] = [];
+      let currentW = measureTokenPt(prefixToken, fontSizePt, true, trackingPt);
+
+      for (const word of bodyWords) {
+        const wPt = measureTokenPt(word, fontSizePt, boldBody, trackingPt);
+        if (currentW + spacePt + wPt <= safeMaxPt) {
+          currentW += spacePt + wPt;
+        } else {
+          lineWidths.push(currentW);
+          currentW = wPt;
+        }
+      }
+      lineWidths.push(currentW);
+      return lineWidths;
+    };
+
+    let best: { score: number; layout: FooterNoteLayout } | null = null;
+    const stepsCount = Math.round((opts.maxPt - opts.minPt) / opts.ptStep);
+
+    for (const boldBody of [false, true]) {
+      for (let s = 0; s <= stepsCount; s++) {
+        const fontSizePt = Math.round((opts.maxPt - s * opts.ptStep) * 100) / 100;
+        for (let trStep = 0; trStep <= 6; trStep++) {
+          const trackingPt = Math.round(trStep * 0.05 * 100) / 100;
+          const lineWidths = simulateLines(fontSizePt, boldBody, trackingPt);
+          if (lineWidths.length !== opts.targetLines) continue;
+
+          const lastFill = lineWidths[lineWidths.length - 1] / opts.maxWidthPt;
+          const minLineFill = Math.min(...lineWidths) / opts.maxWidthPt;
+          // Maximize fullness of all lines (especially the last line), gently preferring cleaner tracking
+          const score = lastFill * 1.15 + minLineFill * 0.35 - trackingPt * 0.12 - (boldBody ? 0.01 : 0);
+          if (!best || score > best.score) {
+            best = {
+              score,
+              layout: { fontSizePt, boldBody, trackingPt },
+            };
+          }
+        }
+      }
+    }
+
+    return best ? best.layout : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export async function loadSignatureImage(): Promise<ForestPlotRenderResult | null> {
@@ -216,12 +317,12 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
             const g = data[idx + 1];
             const b = data[idx + 2];
             const brightness = (r + g + b) / 3;
-            if (brightness > 235) {
+            if (brightness > 225) {
               data[idx + 3] = 0;
-            } else if (brightness > 200) {
-              data[idx + 3] = Math.round((origAlpha * (235 - brightness)) / 35);
+            } else if (brightness > 185) {
+              data[idx + 3] = Math.round((origAlpha * (225 - brightness)) / 40);
             }
-            if (data[idx + 3] > 20) {
+            if (data[idx + 3] > 35) {
               if (x < minX) minX = x;
               if (x > maxX) maxX = x;
               if (y < minY) minY = y;
@@ -266,7 +367,154 @@ export async function loadSignatureImage(): Promise<ForestPlotRenderResult | nul
       }
     };
     img.onerror = () => resolve(null);
-    img.src = '/assets/aistudio/signature_207f5a6e.png';
+    img.src = '/assets/aistudio/IMG_9196_9d3d1d8b.jpeg';
+  });
+}
+
+export interface SplashSignatureData {
+  dataUrl: string;
+  split1Pct: number;
+  split2Pct: number;
+}
+
+export async function loadSplashSignatureData(): Promise<SplashSignatureData | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const targetW = 1200;
+        const targetH = Math.round((img.height / img.width) * targetW);
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const imageData = ctx.getImageData(0, 0, targetW, targetH);
+        const data = imageData.data;
+
+        let minX = targetW;
+        let minY = targetH;
+        let maxX = 0;
+        let maxY = 0;
+
+        // Clean paper-background removal with un-premultiplication against white paper
+        const bgCutoff = 212;
+        const inkSolid = 150;
+        for (let y = 0; y < targetH; y++) {
+          for (let x = 0; x < targetW; x++) {
+            const idx = (y * targetW + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum >= bgCutoff) {
+              data[idx + 3] = 0;
+            } else if (lum > inkSolid) {
+              const alphaF = (bgCutoff - lum) / (bgCutoff - inkSolid);
+              data[idx] = Math.max(0, Math.min(255, Math.round((r - 255 * (1 - alphaF)) / alphaF)));
+              data[idx + 1] = Math.max(0, Math.min(255, Math.round((g - 255 * (1 - alphaF)) / alphaF)));
+              data[idx + 2] = Math.max(0, Math.min(255, Math.round((b - 255 * (1 - alphaF)) / alphaF)));
+              data[idx + 3] = Math.round(alphaF * 255);
+            } else {
+              data[idx + 3] = 255;
+            }
+            if (data[idx + 3] > 28) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        ctx.putImageData(imageData, 0, 0);
+
+        const pad = 8;
+        const cropX = Math.max(0, minX - pad);
+        const cropY = Math.max(0, minY - pad);
+        const cropW = maxX >= minX ? Math.min(targetW - cropX, maxX - minX + 1 + pad * 2) : targetW;
+        const cropH = maxY >= minY ? Math.min(targetH - cropY, maxY - minY + 1 + pad * 2) : targetH;
+
+        const croppedCanvas = document.createElement('canvas');
+        croppedCanvas.width = cropW;
+        croppedCanvas.height = cropH;
+        const croppedCtx = croppedCanvas.getContext('2d');
+        if (!croppedCtx) {
+          resolve(null);
+          return;
+        }
+        croppedCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+        // Detect exact horizontal word gaps ("Đỗ" | "Tiến" | "Sơn")
+        const cropData = croppedCtx.getImageData(0, 0, cropW, cropH).data;
+        const colInk = new Int32Array(cropW);
+        for (let x = 0; x < cropW; x++) {
+          let count = 0;
+          for (let y = 0; y < cropH; y++) {
+            if (cropData[(y * cropW + x) * 4 + 3] > 25) count++;
+          }
+          colInk[x] = count;
+        }
+
+        const findWordGapPct = (startFrac: number, endFrac: number, fallbackPct: number): number => {
+          const sx = Math.max(0, Math.floor(cropW * startFrac));
+          const ex = Math.min(cropW - 1, Math.floor(cropW * endFrac));
+          let bestStart = -1;
+          let bestLen = 0;
+          let curStart = -1;
+          let minColX = -1;
+          let minColVal = Infinity;
+
+          for (let x = sx; x <= ex; x++) {
+            if (colInk[x] < minColVal) {
+              minColVal = colInk[x];
+              minColX = x;
+            }
+            if (colInk[x] === 0) {
+              if (curStart === -1) curStart = x;
+            } else if (curStart !== -1) {
+              const len = x - curStart;
+              if (len > bestLen) {
+                bestLen = len;
+                bestStart = curStart;
+              }
+              curStart = -1;
+            }
+          }
+          if (curStart !== -1) {
+            const len = ex - curStart + 1;
+            if (len > bestLen) {
+              bestLen = len;
+              bestStart = curStart;
+            }
+          }
+
+          if (bestLen > 0 && bestStart >= 0) {
+            return ((bestStart + bestLen / 2) / cropW) * 100;
+          }
+          if (minColX >= 0) {
+            return (minColX / cropW) * 100;
+          }
+          return fallbackPct;
+        };
+
+        const split1Pct = findWordGapPct(0.22, 0.42, 29.5);
+        const split2Pct = findWordGapPct(0.58, 0.78, 67.5);
+
+        resolve({
+          dataUrl: croppedCanvas.toDataURL('image/png'),
+          split1Pct,
+          split2Pct,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = '/assets/aistudio/IMG_9196_9d3d1d8b.jpeg';
   });
 }
 
@@ -339,6 +587,93 @@ export async function loadTeleconsultStampImage(): Promise<ForestPlotRenderResul
           dataUrl,
           width: cropW,
           height: cropH,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = '/assets/aistudio/99.99__51474235.png';
+  });
+}
+
+export async function loadTeleconsultWatermarkImage(
+  opacity = 0.14
+): Promise<ForestPlotRenderResult | null> {
+  if (typeof document === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const targetW = 900;
+        const targetH = Math.round((img.height / img.width) * targetW);
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const imageData = ctx.getImageData(0, 0, targetW, targetH);
+        const data = imageData.data;
+        let minX = targetW;
+        let minY = targetH;
+        let maxX = 0;
+        let maxY = 0;
+
+        for (let y = 0; y < targetH; y++) {
+          for (let x = 0; x < targetW; x++) {
+            const idx = (y * targetW + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3];
+            // Strip pure/near-white interior so watermark stays completely transparent behind text
+            if (a <= 20 || (r > 240 && g > 240 && b > 240)) {
+              data[idx + 3] = 0;
+            } else {
+              data[idx + 3] = Math.max(1, Math.round(a * opacity));
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        ctx.putImageData(imageData, 0, 0);
+
+        const pad = 4;
+        const cropX = Math.max(0, minX - pad);
+        const cropY = Math.max(0, minY - pad);
+        const cropW = maxX >= minX ? Math.min(targetW - cropX, maxX - minX + 1 + pad * 2) : targetW;
+        const cropH = maxY >= minY ? Math.min(targetH - cropY, maxY - minY + 1 + pad * 2) : targetH;
+
+        const croppedCanvas = document.createElement('canvas');
+        croppedCanvas.width = cropW;
+        croppedCanvas.height = cropH;
+        const croppedCtx = croppedCanvas.getContext('2d');
+        if (!croppedCtx) {
+          resolve(null);
+          return;
+        }
+        croppedCtx.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+        const dataUrl = croppedCanvas.toDataURL('image/png');
+        const base64 = dataUrl.split(',')[1] || '';
+        const binaryStr = atob(base64);
+        const uint8Array = new Uint8Array(binaryStr.length);
+        for (let i = 0; i < binaryStr.length; i++) {
+          uint8Array[i] = binaryStr.charCodeAt(i);
+        }
+        resolve({
+          uint8Array,
+          dataUrl,
+          width: cropW,
+          height: cropH,
+          canvas: croppedCanvas,
         });
       } catch {
         resolve(null);
@@ -433,7 +768,8 @@ function generateForestPlotImage(
   }>,
   mphVal?: number | null,
   lang: 'vi' | 'en' = 'vi',
-  reserveSignatureSpace = false
+  reserveSignatureSpace = false,
+  watermarkCanvas?: HTMLCanvasElement | null
 ): ForestPlotRenderResult {
   const isEn = lang === 'en';
   const methodLegendMap = getMethodLegendMap(lang);
@@ -560,6 +896,16 @@ function generateForestPlotImage(
   // Pure white background (outer box border is handled by the report table cell so width matches Box III 100%)
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+
+  // Optional faded Tele-Consult watermark behind the Forest Plot content
+  if (watermarkCanvas && watermarkCanvas.width > 0 && watermarkCanvas.height > 0) {
+    const plotAreaH = Math.max(80, plotBottom - marginTop);
+    const wmH = Math.min(112, Math.max(72, plotAreaH * 0.62));
+    const wmW = wmH * (watermarkCanvas.width / watermarkCanvas.height);
+    const wmX = (logicalWidth - wmW) / 2;
+    const wmY = marginTop + (plotAreaH - wmH) / 2;
+    ctx.drawImage(watermarkCanvas, wmX, wmY, wmW, wmH);
+  }
 
   // Title inside chart (balanced with report headers on A4 with comfortable top padding)
   ctx.font = `bold ${isDense ? '16.5px' : '17.5px'} ${CLINICAL_FONT_FAMILY}`;
@@ -900,14 +1246,25 @@ export async function exportDocx(payload: ClinicalReportPayload) {
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
-    const hasDigitalSig = Boolean(patientData.digitalSign && !patientData.isTeleconsultation);
-    const forestPlot =
-      chartData && chartData.length > 0
-        ? generateForestPlotImage(chartData, numericMph, lang, hasDigitalSig)
-        : null;
+    const hasDigitalSig = Boolean(patientData.digitalSign);
+    const isTeleSigned = Boolean(patientData.isTeleconsultation && hasDigitalSig);
+    const isNormalSigned = Boolean(!patientData.isTeleconsultation && hasDigitalSig);
     const signatureImg = hasDigitalSig ? await loadSignatureImage() : null;
     const verifiedTs = patientData.signedTimestamp || formatVerifiedTimestamp();
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
+    const teleWatermarkImg = patientData.isTeleconsultation
+      ? await loadTeleconsultWatermarkImage(0.14)
+      : null;
+    const forestPlot =
+      chartData && chartData.length > 0
+        ? generateForestPlotImage(
+            chartData,
+            numericMph,
+            lang,
+            hasDigitalSig,
+            teleWatermarkImg?.canvas ?? null
+          )
+        : null;
 
     const blackBoxBorders = {
       top: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
@@ -1010,16 +1367,64 @@ export async function exportDocx(payload: ClinicalReportPayload) {
             ? ' Kết quả được BS. Đỗ Tiến Sơn tính dựa trên thông tin được bác sĩ lâm sàng cung cấp từ xa.'
             : ''
         }`;
-    const footerFontSize = patientData.isTeleconsultation ? 13 : 14;
+    const footerLayout = await fitFooterNoteLayout({
+      prefix: footerPrefix,
+      body: footerBodyText,
+      targetLines: patientData.isTeleconsultation ? 3 : 2,
+      maxWidthPt: 509.3, // A4 (11906 twips) - left/right margins (860 * 2) = 10186 twips = 509.3pt
+      ptStep: 0.5,
+      minPt: 6.5,
+      maxPt: 8.5,
+      isTeleconsultation: Boolean(patientData.isTeleconsultation),
+      isEn,
+    });
+    const footerFontSize = Math.round(footerLayout.fontSizePt * 2);
+    const footerCharSpacing =
+      footerLayout.trackingPt > 0 ? Math.round(footerLayout.trackingPt * 20) : undefined;
 
-    // Build Section II Summary Table Rows
+    // Build Section II Summary Table Rows (omit white shading in teleconsult so floating watermark shines through)
+    const sec2CellShading = patientData.isTeleconsultation ? undefined : { fill: 'FFFFFF' };
+    const sec2WatermarkRun: ImageRun[] =
+      teleWatermarkImg && teleWatermarkImg.uint8Array.length > 0
+        ? (() => {
+            const dataRowsPt = summaryRows.length * 16 + (allMetricsText ? 22 : 0);
+            const wmHeightPt = Math.min(68, Math.max(46, dataRowsPt + 6));
+            const wmWidthPt = Math.round(
+              wmHeightPt * (teleWatermarkImg.width / teleWatermarkImg.height)
+            );
+            const wmOffsetPt = Math.max(8, Math.round(16 + (dataRowsPt - wmHeightPt) / 2));
+            return [
+              new ImageRun({
+                data: teleWatermarkImg.uint8Array,
+                transformation: {
+                  width: Math.round(wmWidthPt * (4 / 3)),
+                  height: Math.round(wmHeightPt * (4 / 3)),
+                },
+                type: 'png',
+                floating: {
+                  horizontalPosition: {
+                    relative: HorizontalPositionRelativeFrom.MARGIN,
+                    align: HorizontalPositionAlign.CENTER,
+                  },
+                  verticalPosition: {
+                    relative: VerticalPositionRelativeFrom.PARAGRAPH,
+                    offset: Math.round(wmOffsetPt * 12700),
+                  },
+                  behindDocument: true,
+                  allowOverlap: true,
+                },
+              }),
+            ];
+          })()
+        : [];
+
     const summaryTableRows: TableRow[] = [
       new TableRow({
         tableHeader: true,
         children: [
           new TableCell({
             width: { size: 40, type: WidthType.PERCENTAGE },
-            shading: { fill: 'FFFFFF' },
+            shading: sec2CellShading,
             margins: { top: 42, bottom: 42, left: 120, right: 120 },
             verticalAlign: VerticalAlign.CENTER,
             children: [
@@ -1027,6 +1432,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                 alignment: AlignmentType.LEFT,
                 spacing: { before: 0, after: 0, line: 220, lineRule: LineRuleType.EXACT },
                 children: [
+                  ...sec2WatermarkRun,
                   new TextRun({
                     text: isEn ? 'Prediction Method' : 'Phương pháp dự đoán',
                     bold: true,
@@ -1038,7 +1444,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           }),
           new TableCell({
             width: { size: 20, type: WidthType.PERCENTAGE },
-            shading: { fill: 'FFFFFF' },
+            shading: sec2CellShading,
             margins: { top: 42, bottom: 42, left: 100, right: 100 },
             verticalAlign: VerticalAlign.CENTER,
             children: [
@@ -1051,7 +1457,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           }),
           new TableCell({
             width: { size: 22, type: WidthType.PERCENTAGE },
-            shading: { fill: 'FFFFFF' },
+            shading: sec2CellShading,
             margins: { top: 42, bottom: 42, left: 100, right: 100 },
             verticalAlign: VerticalAlign.CENTER,
             children: [
@@ -1070,7 +1476,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           }),
           new TableCell({
             width: { size: 18, type: WidthType.PERCENTAGE },
-            shading: { fill: 'FFFFFF' },
+            shading: sec2CellShading,
             margins: { top: 42, bottom: 42, left: 100, right: 100 },
             verticalAlign: VerticalAlign.CENTER,
             children: [
@@ -1094,7 +1500,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           new TableRow({
             children: [
               new TableCell({
-                shading: { fill: 'FFFFFF' },
+                shading: sec2CellShading,
                 margins: { top: 36, bottom: 36, left: 120, right: 120 },
                 verticalAlign: VerticalAlign.CENTER,
                 children: [
@@ -1110,7 +1516,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                 ],
               }),
               new TableCell({
-                shading: { fill: 'FFFFFF' },
+                shading: sec2CellShading,
                 margins: { top: 36, bottom: 36, left: 100, right: 100 },
                 verticalAlign: VerticalAlign.CENTER,
                 children: [
@@ -1128,7 +1534,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                 ],
               }),
               new TableCell({
-                shading: { fill: 'FFFFFF' },
+                shading: sec2CellShading,
                 margins: { top: 36, bottom: 36, left: 100, right: 100 },
                 verticalAlign: VerticalAlign.CENTER,
                 children: [
@@ -1145,7 +1551,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                 ],
               }),
               new TableCell({
-                shading: { fill: 'FFFFFF' },
+                shading: sec2CellShading,
                 margins: { top: 36, bottom: 36, left: 100, right: 100 },
                 verticalAlign: VerticalAlign.CENTER,
                 children: [
@@ -1176,7 +1582,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
           children: [
             new TableCell({
               columnSpan: 4,
-              shading: { fill: 'FFFFFF' },
+              shading: sec2CellShading,
               margins: { top: 34, bottom: 34, left: 120, right: 120 },
               children: [
                 new Paragraph({
@@ -1226,9 +1632,21 @@ export async function exportDocx(payload: ClinicalReportPayload) {
               margin: {
                 top: 640,
                 right: 860,
-                bottom: 700,
+                bottom: patientData.isTeleconsultation
+                  ? isTeleSigned
+                    ? 1020
+                    : 1180
+                  : isNormalSigned
+                  ? 720
+                  : 1080,
                 left: 860,
-                footer: 460,
+                footer: patientData.isTeleconsultation
+                  ? isTeleSigned
+                    ? 440
+                    : 560
+                  : isNormalSigned
+                  ? 320
+                  : 580,
               },
             },
           },
@@ -1237,19 +1655,20 @@ export async function exportDocx(payload: ClinicalReportPayload) {
               children: [
                 new Paragraph({
                   alignment: AlignmentType.JUSTIFIED,
-                  spacing: { before: 0, after: 0, line: 210 },
+                  spacing: { before: 0, after: 0, line: 195 },
                   children: [
                     new TextRun({
                       text: footerPrefix,
                       bold: true,
-                      italics: true,
                       size: footerFontSize,
-                      color: '333333',
+                      characterSpacing: footerCharSpacing,
+                      color: '222222',
                     }),
                     new TextRun({
                       text: footerBodyText,
-                      italics: true,
+                      bold: footerLayout.boldBody,
                       size: footerFontSize,
+                      characterSpacing: footerCharSpacing,
                       color: '333333',
                     }),
                   ],
@@ -1381,8 +1800,8 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                               children: [
                                 new TextRun({
                                   text: isEn
-                                    ? 'Dr. Do Tien Son (Consultant)'
-                                    : 'BS. Đỗ Tiến Sơn (cố vấn)',
+                                    ? 'Dr. Do Tien Son (Teleconsultation)'
+                                    : 'BS. Đỗ Tiến Sơn (hội chẩn)',
                                   size: 17, // 8.5pt
                                   italics: true,
                                   color: '333333',
@@ -1664,20 +2083,57 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                 new TableRow({
                   children: [
                     new TableCell({
-                      shading: { fill: 'FFFFFF' },
+                      shading: sec2CellShading,
                       margins: { top: 65, bottom: 65, left: 140, right: 140 },
                       children: [
-                        ...conclusionLines.map((line) => {
+                        ...conclusionLines.map((line, lineIdx) => {
                           const isBullet = line.startsWith('-');
                           const hasStarSuffix = line.endsWith(' *');
                           const coreLine = hasStarSuffix ? line.slice(0, -2) : line;
                           const colonIdx = isBullet ? coreLine.indexOf(': ') : -1;
 
-                          let runChildren: TextRun[];
+                          // Optional faded teleconsult watermark floating behind Section III results
+                          const watermarkRun: ImageRun[] =
+                            lineIdx === 0 && teleWatermarkImg && teleWatermarkImg.uint8Array.length > 0
+                              ? (() => {
+                                  const totalRows = conclusionLines.length + (hasPreferredRow ? 1 : 0);
+                                  const estCellPt = Math.max(78, (totalRows + 1) * 14.5);
+                                  const wmHeightPt = Math.min(72, Math.max(54, estCellPt - 12));
+                                  const wmWidthPt = Math.round(
+                                    wmHeightPt * (teleWatermarkImg.width / teleWatermarkImg.height)
+                                  );
+                                  const wmOffsetPt = Math.max(4, Math.round((estCellPt - wmHeightPt) / 2));
+                                  return [
+                                    new ImageRun({
+                                      data: teleWatermarkImg.uint8Array,
+                                      transformation: {
+                                        width: Math.round(wmWidthPt * (4 / 3)),
+                                        height: Math.round(wmHeightPt * (4 / 3)),
+                                      },
+                                      type: 'png',
+                                      floating: {
+                                        horizontalPosition: {
+                                          relative: HorizontalPositionRelativeFrom.MARGIN,
+                                          align: HorizontalPositionAlign.CENTER,
+                                        },
+                                        verticalPosition: {
+                                          relative: VerticalPositionRelativeFrom.PARAGRAPH,
+                                          offset: Math.round(wmOffsetPt * 12700),
+                                        },
+                                        behindDocument: true,
+                                        allowOverlap: true,
+                                      },
+                                    }),
+                                  ];
+                                })()
+                              : [];
+
+                          let runChildren: Array<TextRun | ImageRun>;
                           if (isBullet && colonIdx !== -1) {
                             const prefixPart = coreLine.slice(0, colonIdx + 2);
                             const valuePart = coreLine.slice(colonIdx + 2);
                             runChildren = [
+                              ...watermarkRun,
                               new TextRun({
                                 text: prefixPart,
                                 bold: true,
@@ -1703,6 +2159,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                             ];
                           } else {
                             runChildren = [
+                              ...watermarkRun,
                               new TextRun({
                                 text: coreLine,
                                 bold: isBullet,
@@ -1815,7 +2272,7 @@ export async function exportDocx(payload: ClinicalReportPayload) {
             // VERIFIED DIGITAL SIGNATURE BLOCK BELOW CHART/TABLE (RIGHT-ALIGNED, COMPACT)
             ...(signatureImg && signatureImg.uint8Array.length > 0
               ? [
-                  new Paragraph({ spacing: { before: 40, after: 0 }, text: '' }),
+                  new Paragraph({ spacing: { before: patientData.isTeleconsultation ? 32 : 40, after: 0 }, text: '' }),
                   new Table({
                     width: { size: 100, type: WidthType.PERCENTAGE },
                     borders: {
@@ -1837,45 +2294,62 @@ export async function exportDocx(payload: ClinicalReportPayload) {
                           new TableCell({
                             width: { size: 24, type: WidthType.PERCENTAGE },
                             margins: { top: 0, bottom: 0, left: 0, right: 0 },
-                            children: [
-                              new Paragraph({
-                                alignment: AlignmentType.CENTER,
-                                spacing: { before: 0, after: 15 },
-                                children: [
-                                  new ImageRun({
-                                    data: signatureImg.uint8Array,
-                                    transformation: {
-                                      width: 78,
-                                      height: Math.round((78 / signatureImg.width) * signatureImg.height),
-                                    },
-                                    type: 'png',
+                            children: patientData.isTeleconsultation
+                              ? [
+                                  new Paragraph({
+                                    alignment: AlignmentType.RIGHT,
+                                    spacing: { before: 0, after: 0 },
+                                    children: [
+                                      new ImageRun({
+                                        data: signatureImg.uint8Array,
+                                        transformation: {
+                                          width: 54,
+                                          height: Math.round((54 / signatureImg.width) * signatureImg.height),
+                                        },
+                                        type: 'png',
+                                      }),
+                                    ],
+                                  }),
+                                ]
+                              : [
+                                  new Paragraph({
+                                    alignment: AlignmentType.CENTER,
+                                    spacing: { before: 0, after: 15 },
+                                    children: [
+                                      new ImageRun({
+                                        data: signatureImg.uint8Array,
+                                        transformation: {
+                                          width: 78,
+                                          height: Math.round((78 / signatureImg.width) * signatureImg.height),
+                                        },
+                                        type: 'png',
+                                      }),
+                                    ],
+                                  }),
+                                  new Paragraph({
+                                    alignment: AlignmentType.CENTER,
+                                    spacing: { before: 0, after: 0, line: 150, lineRule: LineRuleType.EXACT },
+                                    children: [
+                                      new TextRun({
+                                        text: 'Do Tien Son, MD.',
+                                        bold: true,
+                                        size: 13, // 6.5pt
+                                        color: '1E293B',
+                                      }),
+                                    ],
+                                  }),
+                                  new Paragraph({
+                                    alignment: AlignmentType.CENTER,
+                                    spacing: { before: 0, after: 0, line: 145, lineRule: LineRuleType.EXACT },
+                                    children: [
+                                      new TextRun({
+                                        text: `Hanoi ${verifiedTs}`,
+                                        size: 12, // 6pt
+                                        color: '475569',
+                                      }),
+                                    ],
                                   }),
                                 ],
-                              }),
-                              new Paragraph({
-                                alignment: AlignmentType.CENTER,
-                                spacing: { before: 0, after: 0, line: 150, lineRule: LineRuleType.EXACT },
-                                children: [
-                                  new TextRun({
-                                    text: 'Do Tien Son, MD.',
-                                    bold: true,
-                                    size: 13, // 6.5pt
-                                    color: '1E293B',
-                                  }),
-                                ],
-                              }),
-                              new Paragraph({
-                                alignment: AlignmentType.CENTER,
-                                spacing: { before: 0, after: 0, line: 145, lineRule: LineRuleType.EXACT },
-                                children: [
-                                  new TextRun({
-                                    text: `Hanoi ${verifiedTs}`,
-                                    size: 12, // 6pt
-                                    color: '475569',
-                                  }),
-                                ],
-                              }),
-                            ],
                           }),
                         ],
                       }),
@@ -1902,14 +2376,25 @@ export async function exportPdf(payload: ClinicalReportPayload) {
     const isEn = lang === 'en';
     const numericMph =
       patientData.mph && !isNaN(Number(patientData.mph)) ? Number(patientData.mph) : null;
-    const hasDigitalSig = Boolean(patientData.digitalSign && !patientData.isTeleconsultation);
-    const forestPlot =
-      chartData && chartData.length > 0
-        ? generateForestPlotImage(chartData, numericMph, lang, hasDigitalSig)
-        : null;
+    const hasDigitalSig = Boolean(patientData.digitalSign);
+    const isTeleSigned = Boolean(patientData.isTeleconsultation && hasDigitalSig);
+    const isNormalSigned = Boolean(!patientData.isTeleconsultation && hasDigitalSig);
     const signatureImg = hasDigitalSig ? await loadSignatureImage() : null;
     const verifiedTs = patientData.signedTimestamp || formatVerifiedTimestamp();
     const teleStampImg = patientData.isTeleconsultation ? await loadTeleconsultStampImage() : null;
+    const teleWatermarkImg = patientData.isTeleconsultation
+      ? await loadTeleconsultWatermarkImage(0.14)
+      : null;
+    const forestPlot =
+      chartData && chartData.length > 0
+        ? generateForestPlotImage(
+            chartData,
+            numericMph,
+            lang,
+            hasDigitalSig,
+            teleWatermarkImg?.canvas ?? null
+          )
+        : null;
 
     const anthropometryDisplay = isEn
       ? `Height ${patientData.currentHeight} cm${
@@ -1952,7 +2437,20 @@ export async function exportPdf(payload: ClinicalReportPayload) {
             ? ' Kết quả được BS. Đỗ Tiến Sơn tính dựa trên thông tin được bác sĩ lâm sàng cung cấp từ xa.'
             : ''
         }`;
-    const pdfFooterFontSize = patientData.isTeleconsultation ? 6.5 : 7.0;
+    const pdfFooterLayout = await fitFooterNoteLayout({
+      prefix: footerPrefix,
+      body: footerBodyText,
+      targetLines: patientData.isTeleconsultation ? 3 : 2,
+      maxWidthPt: 527.28, // A4 (595.28pt) - left/right margins (34 * 2)
+      ptStep: 0.1,
+      minPt: 6.5,
+      maxPt: 8.5,
+      isTeleconsultation: Boolean(patientData.isTeleconsultation),
+      isEn,
+    });
+    const pdfFooterFontSize = pdfFooterLayout.fontSizePt;
+    const pdfFooterCharSpacing =
+      pdfFooterLayout.trackingPt > 0 ? pdfFooterLayout.trackingPt : undefined;
 
     const blackGridLayout = {
       hLineWidth: () => 0.8,
@@ -2096,7 +2594,18 @@ export async function exportPdf(payload: ClinicalReportPayload) {
     const docDefinition: any = {
       pageSize: 'A4',
       pageOrientation: 'portrait',
-      pageMargins: [34, 20, 34, 42],
+      pageMargins: [
+        34,
+        20,
+        34,
+        patientData.isTeleconsultation
+          ? isTeleSigned
+            ? 54
+            : 64
+          : isNormalSigned
+          ? 42
+          : 58,
+      ],
       defaultStyle: {
         font: useNunitoPdf ? 'Nunito' : 'Roboto',
         fontSize: 9.5,
@@ -2104,20 +2613,32 @@ export async function exportPdf(payload: ClinicalReportPayload) {
         lineHeight: 1.2,
       },
       footer: {
-        margin: [34, 2, 34, 10],
+        margin: [
+          34,
+          patientData.isTeleconsultation ? 2 : isNormalSigned ? 4 : 2,
+          34,
+          patientData.isTeleconsultation
+            ? isTeleSigned
+              ? 14
+              : 24
+            : isNormalSigned
+            ? 10
+            : 28,
+        ],
         lineHeight: 1.12,
         text: [
           {
             text: footerPrefix,
             bold: true,
-            italics: true,
             fontSize: pdfFooterFontSize,
-            color: '#333333',
+            ...(pdfFooterCharSpacing ? { characterSpacing: pdfFooterCharSpacing } : {}),
+            color: '#222222',
           },
           {
             text: footerBodyText,
-            italics: true,
+            bold: pdfFooterLayout.boldBody,
             fontSize: pdfFooterFontSize,
+            ...(pdfFooterCharSpacing ? { characterSpacing: pdfFooterCharSpacing } : {}),
             color: '#333333',
           },
         ],
@@ -2181,7 +2702,7 @@ export async function exportPdf(payload: ClinicalReportPayload) {
                         lineHeight: 1.0,
                       },
                       {
-                        text: isEn ? 'Dr. Do Tien Son (Consultant)' : 'BS. Đỗ Tiến Sơn (cố vấn)',
+                        text: isEn ? 'Dr. Do Tien Son (Teleconsultation)' : 'BS. Đỗ Tiến Sơn (hội chẩn)',
                         italics: true,
                         fontSize: 8.6,
                         color: '#333333',
@@ -2417,9 +2938,27 @@ export async function exportPdf(payload: ClinicalReportPayload) {
           margin: [0, 0, 0, 5],
         },
 
-        // SECTION II: SUMMARY TABLE OF PAH RESULTS
+        // SECTION II: SUMMARY TABLE OF PAH RESULTS (with faded Tele-Consult watermark behind table)
         ...(summaryRows.length > 0
           ? [
+              ...(teleWatermarkImg && teleWatermarkImg.dataUrl
+                ? (() => {
+                    const dataRowsPt = summaryRows.length * 16 + (allMetricsText ? 22 : 0);
+                    const wmHeightPt = Math.min(68, Math.max(46, dataRowsPt + 6));
+                    const wmWidthPt = Math.round(
+                      wmHeightPt * (teleWatermarkImg.width / teleWatermarkImg.height)
+                    );
+                    const wmX = Math.max(0, Math.round((527 - wmWidthPt) / 2));
+                    const wmY = Math.max(20, Math.round(34 + (dataRowsPt - wmHeightPt) / 2));
+                    return [
+                      {
+                        image: teleWatermarkImg.dataUrl,
+                        width: wmWidthPt,
+                        relativePosition: { x: wmX, y: wmY },
+                      },
+                    ];
+                  })()
+                : []),
               {
                 table: {
                   headerRows: 2,
@@ -2447,6 +2986,25 @@ export async function exportPdf(payload: ClinicalReportPayload) {
               [
                 {
                   stack: [
+                    ...(teleWatermarkImg && teleWatermarkImg.dataUrl
+                      ? (() => {
+                          const totalRows = conclusionLines.length + (hasPreferredRow ? 1 : 0);
+                          const estCellPt = Math.max(78, (totalRows + 1) * 14.5);
+                          const wmHeightPt = Math.min(72, Math.max(54, estCellPt - 12));
+                          const wmWidthPt = Math.round(
+                            wmHeightPt * (teleWatermarkImg.width / teleWatermarkImg.height)
+                          );
+                          const wmX = Math.max(0, Math.round((511 - wmWidthPt) / 2));
+                          const wmY = Math.max(4, Math.round((estCellPt - wmHeightPt) / 2));
+                          return [
+                            {
+                              image: teleWatermarkImg.dataUrl,
+                              width: wmWidthPt,
+                              relativePosition: { x: wmX, y: wmY },
+                            },
+                          ];
+                        })()
+                      : []),
                     ...conclusionLines.map((line) => {
                       const isBullet = line.startsWith('-');
                       const hasStarSuffix = line.endsWith(' *');
@@ -2558,36 +3116,43 @@ export async function exportPdf(payload: ClinicalReportPayload) {
         ...(signatureImg && signatureImg.dataUrl
           ? [
               {
-                margin: [0, 5, 0, 0],
+                margin: [0, patientData.isTeleconsultation ? 4 : 5, 0, 0],
                 columns: [
                   { width: '*', text: '' },
-                  {
-                    width: 'auto',
-                    stack: [
-                      {
+                  patientData.isTeleconsultation
+                    ? {
+                        width: 'auto',
                         image: signatureImg.dataUrl,
-                        fit: [78, 18],
-                        alignment: 'center',
-                        margin: [0, 0, 0, 1.5],
+                        fit: [54, 13],
+                        alignment: 'right',
+                      }
+                    : {
+                        width: 'auto',
+                        stack: [
+                          {
+                            image: signatureImg.dataUrl,
+                            fit: [78, 18],
+                            alignment: 'center',
+                            margin: [0, 0, 0, 1.5],
+                          },
+                          {
+                            text: 'Do Tien Son, MD.',
+                            bold: true,
+                            fontSize: 6.5,
+                            color: '#1e293b',
+                            alignment: 'center',
+                            lineHeight: 1.05,
+                          },
+                          {
+                            text: `Hanoi ${verifiedTs}`,
+                            fontSize: 6,
+                            color: '#475569',
+                            alignment: 'center',
+                            characterSpacing: 0.35,
+                            lineHeight: 1.05,
+                          },
+                        ],
                       },
-                      {
-                        text: 'Do Tien Son, MD.',
-                        bold: true,
-                        fontSize: 6.5,
-                        color: '#1e293b',
-                        alignment: 'center',
-                        lineHeight: 1.05,
-                      },
-                      {
-                        text: `Hanoi ${verifiedTs}`,
-                        fontSize: 6,
-                        color: '#475569',
-                        alignment: 'center',
-                        characterSpacing: 0.35,
-                        lineHeight: 1.05,
-                      },
-                    ],
-                  },
                 ],
               },
             ]
